@@ -2940,14 +2940,6 @@ button:disabled {
   content: counter(roman-heading, upper-roman) ". ";
 }
 
-.block-editor-placeholder {
-  color: var(--bux-gray-dark-20);
-  left: 0;
-  pointer-events: none;
-  position: absolute;
-  top: 4px;
-}
-
 .editor-paragraph {
   margin: 0 0 10px;
 }
@@ -3839,6 +3831,23 @@ button:disabled {
     border-right: 0;
     padding-bottom: 12px;
     padding-right: 0;
+  }
+}
+
+@media (min-width: 621px) and (max-width: 980px) {
+  .drafting-shell {
+    grid-template-columns: 10rem minmax(0, 1fr);
+  }
+
+  .drafting-shell .sidebar {
+    height: calc(100dvh - 28px);
+    padding: 10px;
+    position: sticky;
+  }
+
+  .drafting-shell .mode-item-label span,
+  .drafting-shell .step strong {
+    white-space: normal;
   }
 }
 

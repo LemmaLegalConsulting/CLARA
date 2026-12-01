@@ -87,9 +87,6 @@ def _content_file(source_path):
 
 
 def _research_answer(*, query, matter, results, messages, jurisdiction):
-    if not results:
-        return "No matching source results were found."
-
     source_lines = []
     for index, result in enumerate(results[:12], start=1):
         citation = f" Citation: {result.citation}." if result.citation else ""
@@ -359,7 +356,8 @@ def research(request):
         auto_selection = automatic_source_selection(query, matter=matter)
         source_ids = auto_selection["source_ids"]
     kinds = body.get("sourceKinds") or source_kinds(source_ids)
-    use_augmentation = _truthy(body.get("useAi")) or auto_mode or _truthy(body.get("augmentSearch"))
+    use_ai = _truthy(body.get("useAi"))
+    use_augmentation = use_ai or auto_mode or _truthy(body.get("augmentSearch"))
     if use_augmentation:
         search_payload = augmented_search(
             query,
@@ -369,6 +367,7 @@ def research(request):
             matter=matter,
             jurisdiction=jurisdiction,
             limit_per_source=body.get("limitPerSource", 5),
+            allow_ai_rerank=use_ai,
             user=request.user,
             request=request,
             max_rounds=body.get("maxSearchRounds") or 2,
@@ -387,6 +386,7 @@ def research(request):
             matter=matter,
             jurisdiction=jurisdiction,
             limit_per_source=body.get("limitPerSource", 5),
+            allow_ai_rerank=use_ai,
             user=request.user,
             request=request,
         )
@@ -410,23 +410,26 @@ def research(request):
     }
     if auto_selection:
         payload["sourceDecision"] = source_decision_with_counts(auto_selection, results)
-    if _truthy(body.get("useAi")):
+    if use_ai:
         try:
-            payload["answer"] = _research_answer(
-                query=query,
-                matter=matter,
-                results=results,
-                messages=conversation,
-                jurisdiction=jurisdiction,
-            )
-            payload["usedAi"] = True
+            if results:
+                payload["answer"] = _research_answer(
+                    query=query,
+                    matter=matter,
+                    results=results,
+                    messages=conversation,
+                    jurisdiction=jurisdiction,
+                )
+                payload["usedAi"] = True
+            else:
+                payload["answer"] = "No matching source results were found."
             append_message(user=request.user, kind=ChatConversation.RESEARCH, role="user", content=query)
             append_message(
                 user=request.user,
                 kind=ChatConversation.RESEARCH,
                 role="assistant",
                 content=payload["answer"],
-                metadata={"citations": payload["results"]},
+                metadata={"citations": payload["results"], "usedAi": payload["usedAi"]},
             )
         except OpenAIBackendError as exc:
             return JsonResponse({"error": f"AI research failed: {exc}"}, status=502)
@@ -434,10 +437,11 @@ def research(request):
     # Research is exploratory, so saving the answer to the case file is opt-in
     # and only possible when the search was run against a case.
     if matter is not None and wants_delivery(body, "research"):
+        label = "AI research" if payload["usedAi"] else "CLARA research without AI"
         delivery = save_case_note(
             matter,
             user=request.user,
-            title=f"AI research: {query}"[:200],
+            title=f"{label}: {query}"[:200],
             body=research_case_note_body(
                 question=query,
                 answer=payload.get("answer", ""),

@@ -194,8 +194,13 @@ function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange
       <div className="draft-block-header">
         <h4>{block.label}</h4>
         <div className="block-header-actions">
-          {(block.origin === "ai" || block.aiLatitude === "generate" || block.aiFillMode === "constrained_generation") && (
-            <span className="ai-badge" title="AI-generated"><Sparkles size={13} /> AI</span>
+          {block.origin === "ai" && (
+            <small>AI drafting step · model or fallback text</small>
+          )}
+          {block.aiLatitude !== "locked" && (
+            <button className="btn btn-light" type="button" disabled={disabled} onClick={() => { setMenuOpen(false); onOpenRefine(block); }}>
+              <Sparkles size={14} aria-hidden="true" /> Refine with AI
+            </button>
           )}
           {block.aiLatitude === "locked" && (
             <span className="ai-badge locked-badge" title="Maintained template wording. You can still edit it; the AI will not rewrite it.">
@@ -207,9 +212,6 @@ function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange
           </button>
           {menuOpen && (
             <div className="block-menu">
-              {block.aiLatitude !== "locked" && (
-                <button className="dropdown-item" type="button" onClick={() => { setMenuOpen(false); onOpenRefine(block); }}>Refine with AI</button>
-              )}
               <button className="dropdown-item" type="button" onClick={() => onFormatChange(block.key, nextFormat(block, { style: format.style === "numbered" ? "plain" : "numbered" }))}>
                 {format.style === "numbered" ? "Use plain paragraphs" : "Number paragraphs"}
               </button>
@@ -228,9 +230,9 @@ function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange
         <div className="warning-panel block-missing-info">
           {(block.missingInformation || []).map((item, index) => (
             <div key={`${item.question}-${index}`} className="missing-info-item">
-              <strong>{item.question}</strong>
+              <label htmlFor={`answer-${block.key}-${index}`}>{item.question}</label>
               <input className="form-control"
-                placeholder="Answer"
+                id={`answer-${block.key}-${index}`}
                 value={missingAnswers[index] || ""}
                 onChange={(event) => setMissingAnswers((current) => ({ ...current, [index]: event.target.value }))}
               />
@@ -243,7 +245,7 @@ function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange
                   pendingInstruction: `Use this missing information answer when refining the block. ${item.question} Answer: ${missingAnswers[index]}`,
                 })}
               >
-                Answer and refine block
+                Review answer for AI refinement
               </button>
             </div>
           ))}
@@ -254,8 +256,7 @@ function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange
         <BlockToolbar />
         <div className="block-editor-shell">
           <RichTextPlugin
-            contentEditable={<ContentEditable className="block-editor-input" />}
-            placeholder={<div className="block-editor-placeholder">Start this section...</div>}
+            contentEditable={<ContentEditable className="block-editor-input" aria-label={block.label} />}
             ErrorBoundary={LexicalErrorBoundary}
           />
         </div>
@@ -309,15 +310,15 @@ function RefineModal({ block, disabled, onClose, onSubmit }) {
           <h4>Refine {block.label}</h4>
           <button className="btn btn-light icon-button" type="button" onClick={onClose} title="Close" aria-label="Close"><X size={16} /></button>
         </div>
-        <textarea className="form-control"
+        <label htmlFor="refine-instructions">Instructions for AI refinement</label>
+        <textarea id="refine-instructions" className="form-control"
           value={instruction}
           onChange={(event) => setInstruction(event.target.value)}
-          placeholder="Example: Make this more concise and focus on the pending rental assistance application."
         />
         <div className="button-row step-actions">
           <button className="btn btn-light" type="button" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" disabled={disabled} type="button" onClick={() => onSubmit(block.key, instruction)}>
-            <Sparkles size={16} /> Refine
+            <Sparkles size={16} /> Refine with AI
           </button>
         </div>
       </div>
@@ -345,12 +346,13 @@ function MissingFieldModal({ placeholder, disabled, onClose, onSubmit }) {
           autoFocus
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          placeholder={`Enter ${placeholder.label.toLowerCase()}`}
+          aria-label={placeholder.label}
+          aria-describedby="missing-field-help"
           onKeyDown={(event) => {
             if (event.key === "Enter" && value.trim()) onSubmit(placeholder.label, value.trim());
           }}
         />
-        <p className="muted missing-field-modal-note">
+        <p className="muted missing-field-modal-note" id="missing-field-help">
           No deterministic value was found in this case record. Verify this value from the
           source document or enter it yourself; it will be recorded as a human edit.
         </p>
@@ -465,7 +467,7 @@ export function DraftEditor({ draft, busy, onChange, onPersist, onRegenerateBloc
     <div className="draft-editor-layout">
       <div className="draft-editor">
         <div className="draft-editor-topline">
-          <strong>{draft.title}</strong>
+          <div><strong>{draft.title}</strong><p className="field-help">Typing and saving edits use no AI.</p></div>
           <div className="button-row compact">
             <button className="btn btn-light" disabled={busy} type="button" onClick={addSection}>
               <Plus size={16} /> Add section

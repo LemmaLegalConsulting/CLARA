@@ -28,11 +28,11 @@ wait up to `E2E_MODEL_TIMEOUT_MS` (default 180 s).
 | Spec | Covers |
 |---|---|
 | `platform.spec.js` | SPA fallback, missing assets, sign-in errors, cross-origin session and CSRF (including a forged request being refused), profile, admin link, sign-out |
-| `cases.spec.js` | Case list paging, search, filters, case preview, framed PDF preview (`frame-ancestors`), document excerpts, quick cases, and the active case never lagging behind "Make active" |
+| `cases.spec.js` | Case list paging, search, filters, case preview, framed PDF preview (`frame-ancestors`), document excerpts, quick cases, and the active case never lagging behind "Select case" |
 | `case-work.spec.js` | Triage with its stated LegalServer outcome; case chat answers, persistence across reloads, clearing |
 | `research.spec.js` | Deterministic search and its "No AI" statement, facets, citations, unmatched phrases, case catalog and scans, every library document, ordinance coverage, cited Q&A |
-| `advice-letter.spec.js` | Sections and review reasons, a letter downloaded with its maintained wording and letterhead, AI section suggestions |
-| `drafting.spec.js` | Plan → blanks → generate → human edit → validate → history → Word export carrying the edit; AI refinement of one section; AI goal and template suggestions |
+| `advice-letter.spec.js` | Sections and review reasons, a letter downloaded with its maintained wording and letterhead, rule-based section suggestions |
+| `drafting.spec.js` | Plan → blanks → generate → human edit → validate → history → Word export carrying the edit; AI refinement of one section; goal suggestions and rule-based template matching |
 | `argument-gym.spec.js` | Upload, background run (202 + poll), challenges and dispositions, artifacts, checklists, courts and rules |
 
 Every journey runs under `guardNetwork`, which fails the test on any 5xx, any
