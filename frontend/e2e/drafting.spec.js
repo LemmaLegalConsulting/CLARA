@@ -106,9 +106,9 @@ test.describe("drafting from a known template", () => {
       const validated = page.waitForResponse((response) => /\/drafts\/\d+\/validate\/$/.test(new URL(response.url()).pathname), {
         timeout: modelTimeout,
       });
-      await page.getByRole("button", { name: "Validate", exact: true }).click();
+      await page.getByRole("button", { name: "Validate · repairs may use AI", exact: true }).click();
       expect((await validated).ok()).toBeTruthy();
-      await expect(page.getByRole("button", { name: "Recheck", exact: true })).toBeVisible({ timeout: modelTimeout });
+      await expect(page.getByRole("button", { name: "Recheck · repairs may use AI", exact: true })).toBeVisible({ timeout: modelTimeout });
     });
 
     await test.step("version history lists the human edit", async () => {
@@ -158,8 +158,7 @@ test.describe("drafting from a known template", () => {
 
     const lawBefore = await blockEditor(page, "Law And Argument").textContent();
     const facts = page.getByRole("heading", { name: "Relevant Facts", level: 4 }).locator("xpath=ancestor::*[.//button[@aria-label='Section actions']][1]");
-    await facts.getByRole("button", { name: "Section actions" }).click();
-    await page.getByRole("button", { name: "Refine with AI" }).click();
+    await facts.getByRole("button", { name: "Refine with AI" }).click();
     const dialog = page.getByRole("dialog", { name: "Refine section" });
     await dialog.locator("textarea").fill("Make this two sentences and mention the gas-company inspection.");
     const refined = page.waitForResponse((response) => /\/blocks\/[^/]+\/regenerate\/$/.test(new URL(response.url()).pathname), {
@@ -189,13 +188,13 @@ test.describe("planning with AI help", () => {
     guard.assertClean();
   });
 
-  test("the AI recommends a template for a goal", async ({ page }) => {
+  test("the plan matches a template to a goal", async ({ page }) => {
     test.setTimeout(modelTimeout * 2);
     const guard = guardNetwork(page);
     await signIn(page);
     await selectCase(page, HEAT_CASE);
     await openScreen(page, "Draft");
-    await page.getByRole("button", { name: /Let AI suggest template/ }).click();
+    await page.getByRole("button", { name: /Match templates to my goal/ }).click();
     const goal = "The landlord shut off the heat in January; get it restored now.";
     await page.getByRole("textbox", { name: "Goal", exact: true }).fill(goal);
     await page.getByRole("button", { name: "Make plan" }).click();

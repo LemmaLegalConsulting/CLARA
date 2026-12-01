@@ -54,7 +54,7 @@ export function TriagePanel({
   return (
     <section className="panel triage-panel">
       <div className="triage-control-panel">
-        <PanelHeading title="Triage case" description="Score the case against a rubric to see which claims and defenses it supports." />
+        <PanelHeading title="Triage case" description="Running triage uses AI when available to assess this case against a rubric. Opening a saved assessment uses no AI." />
 
         <div className="case-source-toggle" role="radiogroup" aria-label="Case source">
           <label className={caseSource === "existing" ? "selected" : ""}>
@@ -97,7 +97,6 @@ export function TriagePanel({
                 value={manualCase.notes}
                 onChange={(event) => setManualCase((current) => ({ ...current, notes: event.target.value }))}
                 rows={5}
-                placeholder="Paste intake notes or key facts."
               />
             </label>
             <label className="field">
@@ -144,7 +143,7 @@ export function TriagePanel({
           disabled={!canRun}
           onClick={() => onRunTriage?.(activeRubric.id, { saveToLegalServer })}
         >
-          {busy ? <Loader2 className="spin" size={16} /> : <Play size={16} />} Run triage
+          {busy ? <Loader2 className="spin" size={16} /> : <Play size={16} />} Run triage · may use AI
         </button>
 
         <TriageDeliveryReport legalserver={legalserverDelivery} />

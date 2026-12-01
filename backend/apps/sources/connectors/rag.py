@@ -192,7 +192,7 @@ class ContentLibraryTreatiseConnector(SourceConnector):
     def _ai_rerank(query, ranked):
         """Use only chunk metadata to check relevance; source text stays for the answer stage."""
         if not settings.AI_DRAFTING_ENABLED or not ranked:
-            return ranked
+            return None
         candidates = [
             {"id": chunk["id"], "kind": chunk["content_kind"], "path": " > ".join(chunk["section_path"])}
             for _score, chunk in ranked[:24]
@@ -212,10 +212,18 @@ class ContentLibraryTreatiseConnector(SourceConnector):
             )
             selected = json.loads(response)
             identifiers = selected.get("relevant_chunk_ids", []) if isinstance(selected, dict) else []
-            order = {identifier: index for index, identifier in enumerate(identifiers) if isinstance(identifier, str)}
+            candidate_ids = {candidate["id"] for candidate in candidates}
+            if not isinstance(identifiers, list):
+                return None
+            order = {
+                identifier: index for index, identifier in enumerate(identifiers)
+                if isinstance(identifier, str) and identifier in candidate_ids
+            }
+            if not order:
+                return None
             return sorted(ranked, key=lambda item: (order.get(item[1]["id"], len(order)), -item[0], item[1]["id"] or ""))
         except (OpenAIBackendError, ValueError, TypeError, json.JSONDecodeError):
-            return ranked
+            return None
 
     @staticmethod
     def _citation(chunk):
@@ -251,7 +259,7 @@ class ContentLibraryTreatiseConnector(SourceConnector):
             ))
         return results
 
-    def search(self, query, *, matter=None, jurisdiction="", limit=5, user=None, request=None, source_ids=None):
+    def search(self, query, *, matter=None, jurisdiction="", limit=5, user=None, request=None, source_ids=None, allow_ai_rerank=True):
         original_terms, expanded_terms = _expanded_terms(query)
         if not original_terms:
             return []
@@ -275,7 +283,9 @@ class ContentLibraryTreatiseConnector(SourceConnector):
             if score:
                 ranked.append((score, chunk))
         ranked.sort(key=lambda item: (-item[0], item[1]["document_title"], item[1]["id"] or ""))
-        ranked = self._ai_rerank(query, ranked)
+        reranked = self._ai_rerank(query, ranked) if allow_ai_rerank else None
+        if reranked is not None:
+            ranked = reranked
         # A gap in local-law coverage outranks a different city's ordinance:
         # the reader asked about their own city, and a confident answer drawn
         # from somewhere else is the wrong one.
@@ -305,7 +315,7 @@ class ContentLibraryTreatiseConnector(SourceConnector):
                     "documentKind": chunk["document_kind"],
                     "textBasis": chunk.get("text_basis", ""),
                     "retrievalHints": chunk.get("retrieval_hints", []),
-                    "retrieval": "hybrid-conceptual-with-metadata-rerank" if settings.AI_DRAFTING_ENABLED else "hybrid-conceptual",
+                    "retrieval": "hybrid-conceptual-with-metadata-rerank" if reranked is not None else "hybrid-conceptual",
                 },
             ))
         return results

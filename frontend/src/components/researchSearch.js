@@ -111,9 +111,10 @@ export function activeFilterChips(state, facets = [], appliedFilters = null) {
  * mode is that they do not have to.
  */
 export function aiStatus(ai) {
-  if (!ai) return { tone: "deterministic", headline: "", detail: "" };
-  const rerank = ai.rerank || {};
-  const synthesis = ai.synthesis || {};
+  if (!ai?.rerank || !ai?.synthesis) {
+    return { tone: "degraded", headline: "AI use was not fully reported for these results.", detail: "" };
+  }
+  const { rerank, synthesis } = ai;
   const failedParts = [
     rerank.requested && !rerank.applied ? "reordering" : "",
     synthesis.requested && !synthesis.applied ? "the summary" : "",
@@ -138,7 +139,7 @@ export function aiStatus(ai) {
   if (failedParts.length) {
     return {
       tone: "degraded",
-      headline: "AI was asked for and could not run. These results are the library's own.",
+      headline: "AI was requested. No AI output was applied to these results.",
       detail,
     };
   }
@@ -150,6 +151,15 @@ export function aiStatus(ai) {
     headline: "No AI. These results came from searching the corpus text.",
     detail: rerank.reason || "",
   };
+}
+
+/** Earlier research replies stored citations before they stored usedAi.
+ * The answer endpoint returned a fixed notice when retrieval found nothing. */
+export function researchSpeaker(message) {
+  if (message.role !== "assistant") return "You";
+  const usedAi = message.usedAi ?? (Array.isArray(message.citations) ? message.citations.length > 0 : null);
+  if (usedAi === null) return "CLARA · AI use unrecorded";
+  return usedAi ? "AI answer" : "CLARA · no AI";
 }
 
 /** What the expansion layers did, and what they could not do. */

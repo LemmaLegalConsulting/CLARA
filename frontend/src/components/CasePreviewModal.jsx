@@ -81,10 +81,10 @@ export function CasePreviewModal({
 
         <div className="case-preview-toolbar">
           {isActive ? (
-            <span className="active-case-indicator"><CheckCircle2 size={16} /> Active case</span>
+            <span className="active-case-indicator"><CheckCircle2 size={16} /> Selected case</span>
           ) : (
             <button className="btn btn-light" type="button" onClick={() => onOpen(matter)}>
-              <CheckCircle2 size={16} /> Make active case
+              <CheckCircle2 size={16} /> Select case
             </button>
           )}
           {isLegalServerCase(matter) && matter.legalserverUrl && (
