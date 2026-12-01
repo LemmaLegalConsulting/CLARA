@@ -135,6 +135,10 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def docx_template_slug(source: Path) -> str:
+    return slugify(source.resolve().stem) or "document-template"
+
+
 def normalize_label(text: str) -> str:
     text = ROMAN_HEADING_RE.sub("", " ".join(text.split())).strip(" -–—:.")
     return text.title() if text.isupper() else text
@@ -747,7 +751,7 @@ def infer_description(title: str) -> str:
 
 def ingest_docx(source: Path, prepared_root: Path, snippets_root: Path, *, force=False) -> Path:
     source = source.resolve()
-    slug = slugify(source.stem) or "document-template"
+    slug = docx_template_slug(source)
     package_dir = prepared_root / slug
     package_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = package_dir / "manifest.yaml"
