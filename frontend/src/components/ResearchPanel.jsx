@@ -31,7 +31,7 @@ import { ResearchSearch } from "./ResearchSearch.jsx";
 import { CaseFacetBrowser, CitationPreviewModal, MarkdownResponse, SourceBrowserModal, SourceFullViewButton, isCaseLawCitation, isContentLibraryCitation } from "./MarkdownResponse.jsx";
 import { isConflict } from "../api/errors.js";
 import { paths } from "../routes/paths.js";
-import { chatThreadView } from "../state/chatThreads.js";
+import { researchChatView } from "../state/researchChat.js";
 import { PanelHeading } from "./PanelHeading.jsx";
 
 const SOURCE_GROUPS = [
@@ -101,36 +101,47 @@ const TAB_FOR_VIEW = { search: "search", chats: "ask", chat: "ask", library: "br
 // or library passage open in the source viewer -- and `onNavigate(path,
 // options)` moves it. Search text never goes in the URL.
 export function ResearchPanel({ matter, sources, onResults, legalserverSave = null, route = {}, locationState = null, onNavigate }) {
-  const [query, setQuery] = useState("");
-  const [lastQuery, setLastQuery] = useState("");
+  const [draft, setDraft] = useState(null);
   const [selectedSourceIds, setSelectedSourceIds] = useState([]);
-  const [lastSearchUsedAi, setLastSearchUsedAi] = useState(null);
-  const [results, setResults] = useState([]);
-  const [sourceDecision, setSourceDecision] = useState(null);
-  const [searchAugmentation, setSearchAugmentation] = useState(null);
   const [selectedResultIds, setSelectedResultIds] = useState([]);
   const [caseJurisdiction, setCaseJurisdiction] = useState("");
-  const [messages, setMessages] = useState([]);
   const [useAi, setUseAi] = useState(true);
   const [sourceMode, setSourceMode] = useState("auto");
   const [showHistory, setShowHistory] = useState(true);
   const [threads, setThreads] = useState([]);
   const [currentThreadId, setCurrentThreadId] = useState(null);
-  const [threadMissing, setThreadMissing] = useState(false);
   const [staleThread, setStaleThread] = useState(false);
-  const threadView = chatThreadView({ routeThreadId: route.threadId ?? null, currentThreadId });
-  const selectedThreadId = threadView.readOnly ? String(route.threadId) : "";
   const [resources, setResources] = useState([]);
   const [resourceTitle, setResourceTitle] = useState("");
   const [resourceType, setResourceType] = useState("case");
   const [resourceFile, setResourceFile] = useState(null);
-  const [busy, setBusy] = useState(false);
+  const [historyEdit, setHistoryEdit] = useState(null);
+  const visit = React.useRef(null);
+  const picker = React.useRef(null);
+  const [turn, setTurn] = useState(null);
+  const [history, setHistory] = useState(null);
+  const [historyAttempt, setHistoryAttempt] = useState(0);
+  const turnRevision = React.useRef(0);
+  const publishedResults = React.useRef(null);
+  const routeId = route.threadId ?? null;
+  const { ready, readOnly, messages, visibleTurn } = researchChatView({ routeId, history, turn, currentId: currentThreadId });
+  const selectedThreadId = readOnly ? String(routeId) : "";
+  const conflictHere = ready && turn?.conflict && turn.threadId === (routeId ?? currentThreadId);
+  const draftBelongsHere = draft && draft.threadId === (routeId ?? currentThreadId);
+  const query = draftBelongsHere && (!readOnly || conflictHere) ? draft.text : "";
+  const busy = historyEdit?.routeId === routeId || Boolean(visibleTurn?.pending);
+  const response = visibleTurn?.response;
+  const lastQuery = visibleTurn?.resultQuery || "";
+  const lastSearchUsedAi = response?.usedAi ?? null;
+  const results = response?.results || [];
+  const sourceDecision = response?.sourceDecision;
+  const searchAugmentation = response?.searchAugmentation;
+  const delivery = response?.legalserver;
+  const threadMissing = history?.routeId === routeId && history.missing;
   const [saveToLegalServer, setSaveToLegalServer] = useState(saveDefault(legalserverSave, "research"));
-  const [delivery, setDelivery] = useState(null);
   const jurisdictionChips = useMemo(() => jurisdictionFacets(results), [results]);
   const totalCaseCount = useMemo(() => caseCount(results), [results]);
   const visibleResults = useMemo(() => narrowResults(results, caseJurisdiction), [results, caseJurisdiction]);
-  const [historyLoading, setHistoryLoading] = useState(true);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [showUploadForm, setShowUploadForm] = useState(false);
   const [error, setError] = useState("");
@@ -184,33 +195,46 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
     };
   }, []);
 
+  React.useLayoutEffect(() => {
+    visit.current = { routeId };
+    return () => { visit.current = null; };
+  }, [routeId]);
+
   // Reading only; a thread named in the URL is that thread or a notice.
-  const routeThreadId = route.threadId ?? null;
   React.useEffect(() => {
     const controller = new AbortController();
-    setThreadMissing(false);
+    const revision = turnRevision.current;
+    setHistory(null);
     setStaleThread(false);
-    setHistoryLoading(true);
-    api.researchHistory(routeThreadId, { signal: controller.signal })
-      .then((response) => {
-        setMessages(response.messages || []);
-        setThreads(response.threads || []);
-        setCurrentThreadId(response.currentThreadId ?? null);
+    setError("");
+    api.researchHistory(routeId, { signal: controller.signal })
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setHistory({ routeId, loaded: true, messages: data.messages || [], revision });
+        setThreads(data.threads || []);
+        // A concurrent first answer may already have created the current thread.
+        if (turnRevision.current === revision) setCurrentThreadId(data.currentThreadId ?? null);
+        if (routeId == null) {
+          setDraft((value) => value?.moveToCurrent ? { threadId: data.currentThreadId ?? null, text: value.text } : value);
+        }
       })
       .catch((err) => {
-        if (controller.signal.aborted || err?.name === "AbortError") return;
-        if (err.status === 404) {
-          setMessages([]);
-          setThreadMissing(true);
-          return;
-        }
-        setError(err.message || "Could not load research history.");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setHistoryLoading(false);
+        if (controller.signal.aborted) return;
+        setHistory({
+          routeId, missing: err.status === 404,
+          error: err.status === 404 ? "" : err.message || "Could not load research history.",
+        });
       });
     return () => controller.abort();
-  }, [routeThreadId]);
+  }, [routeId, historyAttempt]);
+
+  // Only select results for drafting after their owning chat displays them.
+  React.useEffect(() => {
+    if (response && response !== publishedResults.current) {
+      publishedResults.current = response;
+      onResults(response.results);
+    }
+  }, [response, onResults]);
 
   const sourceGroups = availableSourceGroups(sources);
   const sourceOptions = sourceGroups.flatMap((group) => group.options);
@@ -228,13 +252,13 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
   async function runSearch(event) {
     event.preventDefault();
     const trimmedQuery = query.trim();
-    if (!trimmedQuery) return;
-    setBusy(true);
+    if (!trimmedQuery || !ready || readOnly || conflictHere || turn?.pending || historyEdit) return;
+    const submitted = {
+      threadId: currentThreadId, response, resultQuery: lastQuery,
+    };
+    const pendingMessages = useAi ? [...messages, { role: "user", content: trimmedQuery }] : messages;
+    setTurn({ ...submitted, pending: true, messages: pendingMessages });
     setError("");
-    const nextMessages = [...messages, { role: "user", content: trimmedQuery }];
-    if (useAi) {
-      setMessages(nextMessages);
-    }
     try {
       const response = await api.research({
         query: trimmedQuery,
@@ -247,38 +271,26 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
         saveToLegalServer: Boolean(matter) && saveToLegalServer,
         // A question continues the thread on screen, and is refused rather
         // than filed under another if that thread is no longer current.
-        ...(useAi && threadView.writeThreadId ? { threadId: threadView.writeThreadId } : {}),
+        ...(useAi && currentThreadId ? { threadId: currentThreadId } : {}),
       });
-      if (response.threadId !== undefined) setCurrentThreadId(response.threadId);
-      setDelivery(response.legalserver || null);
-      setLastQuery(trimmedQuery);
-      setLastSearchUsedAi(response.usedAi ?? null);
-      setResults(response.results);
-      setSearchAugmentation(response.searchAugmentation || null);
-      if (sourceMode === "auto") {
-        setSelectedSourceIds(response.selectedSourceIds || []);
-        setSourceDecision(response.sourceDecision || null);
-      } else {
-        setSourceDecision(null);
-      }
+      const threadId = currentThreadId ?? response.threadId ?? null;
+      const answeredMessages = useAi && response.answer ? [...pendingMessages, {
+        role: "assistant", content: response.answer, usedAi: response.usedAi, citations: response.results,
+      }] : pendingMessages;
+      setTurn({ threadId, response, resultQuery: trimmedQuery, messages: answeredMessages, revision: ++turnRevision.current });
+      setCurrentThreadId((knownId) => knownId === currentThreadId ? threadId : knownId);
+      if (sourceMode === "auto") setSelectedSourceIds(response.selectedSourceIds || []);
       setCaseJurisdiction("");
       setSelectedResultIds(response.results.map((result) => result.id));
-      onResults(response.results);
-      if (useAi && response.answer) {
-        setMessages([...nextMessages, { role: "assistant", content: response.answer, usedAi: response.usedAi, citations: response.results }]);
-      }
-      setQuery("");
+      setDraft((value) => {
+        if (value === draft) return null;
+        return value?.threadId === currentThreadId ? { ...value, threadId } : value;
+      });
     } catch (err) {
-      if (isConflict(err)) {
-        setStaleThread(true);
-      } else {
-        setError(err.message || "Source search failed.");
-      }
-      if (useAi) {
-        setMessages(messages);
-      }
-    } finally {
-      setBusy(false);
+      setTurn({
+        ...submitted, messages, baseHistory: history, revision: ++turnRevision.current,
+        conflict: isConflict(err), error: err.message || "Source search failed.",
+      });
     }
   }
 
@@ -309,27 +321,57 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
   async function clearHistory() {
     // Clear deletes, unlike New chat, which keeps the old thread; ask first.
     if (!window.confirm("Delete this conversation? It cannot be recovered. New chat keeps it instead.")) return;
-    setBusy(true);
-    try { await api.clearResearchHistory(threadView.writeThreadId); setMessages([]); setShowHistory(false); }
+    const origin = visit.current;
+    setHistoryEdit(origin);
+    setError("");
+    try {
+      await api.clearResearchHistory(currentThreadId);
+      setHistory((value) => value?.routeId === routeId ? { ...value, messages: [] } : value);
+      setTurn(null);
+      if (visit.current === origin) setShowHistory(false);
+    }
     catch (err) {
+      if (visit.current !== origin) return;
       if (isConflict(err)) setStaleThread(true);
       else setError(err.message || "Could not clear research history.");
     }
-    finally { setBusy(false); }
+    finally { setHistoryEdit(null); }
   }
 
   async function newChat() {
-    setBusy(true);
+    const origin = visit.current;
+    setHistoryEdit(origin);
+    setError("");
     try {
       const response = await api.newResearchChat();
-      setMessages([]);
+      setTurn(null);
+      setDraft(null);
       setThreads(response.threads || []);
       setCurrentThreadId(null);
-      setShowHistory(true);
-      if (routeThreadId != null) onNavigate?.(paths.researchChats());
+      if (visit.current === origin || visit.current?.routeId === null) {
+        setError("");
+        setHistory({ routeId: null, loaded: true, messages: [], revision: turnRevision.current });
+        setShowHistory(true);
+        if (visit.current === origin && routeId != null) onNavigate?.(paths.researchChats());
+      }
     }
-    catch (err) { setError(err.message || "Could not start a new research chat."); }
-    finally { setBusy(false); }
+    catch (err) {
+      if (visit.current === origin) setError(err.message || "Could not start a new research chat.");
+    }
+    finally { setHistoryEdit(null); }
+  }
+
+  function retryHistory() {
+    picker.current?.focus();
+    setHistoryAttempt((count) => count + 1);
+  }
+
+  function openCurrentChat() {
+    if (conflictHere && draftBelongsHere) setDraft({ moveToCurrent: true, text: draft.text });
+    setTurn(null);
+    setStaleThread(false);
+    retryHistory();
+    onNavigate?.(paths.researchChats());
   }
 
   function selectThread(event) {
@@ -440,24 +482,33 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
           <button className="btn btn-primary" type="button" onClick={() => onNavigate?.(paths.researchChats())}>Open the current chat</button>
         </div>
       )}
-      {staleThread && (
+      {(staleThread || conflictHere) && (
         <div className="inline-error" role="alert">
           A new chat was started in another window, so this conversation is no longer the current one. Your question was not sent.
-          <button className="btn btn-light" type="button" onClick={() => { setStaleThread(false); onNavigate?.(paths.researchChats()); }}>Open the current chat</button>
+          <button className="btn btn-light" type="button" onClick={openCurrentChat}>
+            {conflictHere && draftBelongsHere ? "Move unsent question to current chat" : "Open the current chat"}
+          </button>
         </div>
       )}
       <form className="research-chat-form" onSubmit={runSearch} hidden={threadMissing}>
         <div className="chat-history-actions">
-          <select className="form-select" aria-label="Research chat threads" value={selectedThreadId} onChange={selectThread}>
+          <select ref={picker} className="form-select" aria-label="Research chat threads" value={selectedThreadId} onChange={selectThread}>
             <option value="">Current chat</option>
             {threads.filter((thread) => !thread.active).map((thread) => <option key={thread.id} value={thread.id}>{thread.preview}</option>)}
           </select>
           <button className="text-link-button" type="button" onClick={() => setShowHistory((value) => !value)}><History size={15} /> {showHistory ? "Hide history" : "View history"}</button>
-          <button className="text-link-button" type="button" disabled={busy} onClick={newChat}><Plus size={15} /> New chat</button>
-          <button className="text-link-button danger" type="button" disabled={busy || !!selectedThreadId || !messages.length} onClick={clearHistory}><Trash2 size={15} /> Clear</button>
+          <button className="text-link-button" type="button" disabled={!ready || Boolean(historyEdit) || turn?.pending} onClick={newChat}><Plus size={15} /> New chat</button>
+          <button className="text-link-button danger" type="button" disabled={Boolean(historyEdit) || turn?.pending || !ready || !!selectedThreadId || !messages.length} onClick={clearHistory}><Trash2 size={15} /> Clear</button>
         </div>
+        {!ready && !history?.error && !threadMissing && <p role="status">Loading conversation…</p>}
+        {history?.routeId === routeId && history.error && (
+          <div className="inline-error" role="alert">
+            {history.error}
+            <button className="btn btn-light" type="button" onClick={retryHistory}>Retry loading conversation</button>
+          </div>
+        )}
         {useAi && showHistory && messages.length > 0 && (
-          <div className="research-transcript" aria-label="Research conversation">
+          <div className="research-transcript" role="region" aria-label="Research conversation">
             {messages.map((message, index) => (
               <div key={`${message.role}-${index}`} className={`research-message ${message.role}`}>
                 <strong>{researchSpeaker(message)}</strong>
@@ -530,7 +581,8 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
             <span>Research question</span>
             <textarea className="form-control"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              readOnly={readOnly}
+              onChange={(event) => setDraft({ threadId: currentThreadId, text: event.target.value })}
             />
           </label>
           <p className="field-example">Example: Can a tenant raise habitability conditions as a defense when rent is disputed and rental assistance is pending?</p>
@@ -573,12 +625,15 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
             </div>
           </div>
         )}
-        <button className="btn btn-primary full" type="submit" disabled={busy || historyLoading || !!selectedThreadId || !query.trim()}>
+        <button className="btn btn-primary full" type="submit" disabled={Boolean(historyEdit) || turn?.pending || conflictHere || !ready || !!selectedThreadId || !query.trim()}>
           {busy ? <Loader2 className="spin" size={16} /> : useAi ? <Send size={16} /> : <Search size={16} />}
           {useAi ? "Ask sources with AI" : "Search sources without AI"}
         </button>
       </form>
-      {error && <div className="inline-error">{error}</div>}
+      {visibleTurn?.pending && <p role="status">Searching sources…</p>}
+      {(error || (visibleTurn?.error && !visibleTurn.conflict)) && (
+        <div className="inline-error" role="alert">{error || visibleTurn.error}</div>
+      )}
       {lastSearchUsedAi !== null && (
         <p role="status"><strong>{lastSearchUsedAi ? "AI wrote the answer" : "Searched without AI"}</strong> · {lastQuery}</p>
       )}
