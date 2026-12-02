@@ -293,7 +293,7 @@ its exhibits set aside (`/api/drafting-sessions/<id>/opposing-filing/`). A
 template that requires the filing will not generate without it.
 
 
-For intake of clinic or court forms, follow the [local template preflight and fictional rehearsal](docs/TEMPLATE_INTAKE.md).
+For local DOCX intake, `preflight_document_templates` prints a batch fingerprint. Use `confirm_document_templates --fingerprint` with the reviewed value and the same files in a disposable catalog. To finish an interrupted publication, run `ingest_document_templates --recover-only`. See the [intake guide and fictional rehearsal](docs/TEMPLATE_INTAKE.md).
 
 `ingest_document_templates` converts maintained originals into template packages
 that keep the author's wording:

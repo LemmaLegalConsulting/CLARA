@@ -12,6 +12,7 @@ from apps.drafting import operations, opposing_filing
 from apps.drafting.components import plain_text_from_sections, sync_components
 from apps.drafting.field_answers import resolve_field_requests
 from apps.drafting.packages import derive_relationships
+from apps.drafting.plan_snapshots import retain_saved_snapshots
 from apps.drafting.source_bindings import bind_current_versions
 from apps.drafting.models import DraftDocument
 from apps.matters.client_letter_context import letter_template_fields
@@ -174,7 +175,7 @@ def advance(session, payload):
     if "goal" in payload:
         session.goal = payload["goal"] or ""
     if "draftPlan" in payload:
-        session.draft_plan = payload["draftPlan"] or {}
+        session.draft_plan = retain_saved_snapshots(session.draft_plan, payload["draftPlan"] or {})
     if "missingInformation" in payload:
         session.missing_information = payload["missingInformation"] or []
     if "selectedTemplateIds" in payload:
@@ -548,7 +549,7 @@ def apply_plan_edits(session, payload):
         # The reviewer edits the per-document lists; the plan's flat copy is a
         # summary, and a stale summary is indistinguishable from unanswered work.
         plan = {**plan, "missing_information": missing_information_items(plan)}
-    session.draft_plan = plan
+    session.draft_plan = retain_saved_snapshots(session.draft_plan, plan)
     session.goal = payload.get("goal", session.goal)
     session.selected_template_ids = [
         item.get("template_id")

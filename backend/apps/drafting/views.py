@@ -345,20 +345,20 @@ def draft_plan(request, session_id):
     session, error = _session_or_404(request.user, session_id, with_template=True)
     if error:
         return error
-    if request.method == "GET":
-        return JsonResponse({"plan": session.draft_plan, "session": session_to_dict(session)})
-    body = json_body(request)
-    try:
-        check_session_revision(session, body)
-        if request.method == "PATCH":
-            session = apply_plan_edits(session, body)
-        else:
-            session = create_or_update_plan(session, body)
-    except StaleRevision as stale:
-        return _session_conflict(stale)
-    except ValueError as exc:
-        return JsonResponse({"error": str(exc)}, status=400)
-    return JsonResponse({"plan": session.draft_plan, "session": session_to_dict(session)})
+    if request.method != "GET":
+        body = json_body(request)
+        try:
+            check_session_revision(session, body)
+            if request.method == "PATCH":
+                session = apply_plan_edits(session, body)
+            else:
+                session = create_or_update_plan(session, body)
+        except StaleRevision as stale:
+            return _session_conflict(stale)
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+    data = session_to_dict(session)
+    return JsonResponse({"plan": data["draftPlan"], "session": data})
 
 
 @api_login_required
