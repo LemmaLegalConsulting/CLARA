@@ -23,6 +23,7 @@ from xml.etree import ElementTree as ET
 import yaml
 from django.utils.text import slugify
 
+from apps.sources.library import load_manifest
 from apps.templates_app.placeholders import (
     PLACEHOLDER_ALIASES,
     convert_text,
@@ -144,19 +145,22 @@ def render_workbook(template_path: Path, context: dict, output_path: Path, *, ji
     return output_path
 
 
-def ingest_xlsx(source: Path, prepared_root: Path, *, force=False) -> Path:
+def ingest_xlsx(source: Path, prepared_root: Path, *, force=False, provider_root=None) -> Path:
     """Register a maintained workbook as a prepared, renderable template."""
     source = source.resolve()
     slug = slugify(source.stem) or "worksheet-template"
     package_dir = prepared_root / slug
-    package_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = package_dir / "manifest.yaml"
     source_checksum = sha256_file(source)
-    if manifest_path.exists() and not force:
-        existing = yaml.safe_load(manifest_path.read_text()) or {}
+    previous = manifest_path
+    if provider_root and not previous.exists():
+        previous = provider_root / "document-templates" / slug / "manifest.yaml"
+    if previous.exists() and not force:
+        existing = load_manifest(previous) or {}
         if existing.get("source", {}).get("sha256") == source_checksum:
-            return manifest_path
+            return previous
 
+    package_dir.mkdir(parents=True, exist_ok=True)
     workbook_path = package_dir / "template.xlsx"
     fields = prepare_workbook(source, workbook_path)
 

@@ -35,7 +35,7 @@ def bootstrap(_request):
     if settings.ENABLE_DEMO_MATTERS:
         seed_matters()
     seed_templates()
-    sync_prepared_templates()
+    sync_prepared_templates(timeout=1)
     sources = [connector.metadata() for connector in connector_registry.all()]
     legalserver_status = legalserver_account_status(_request.user)
     for source in sources:

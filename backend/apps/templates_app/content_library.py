@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
 from django.db import transaction
 from django.utils import timezone
 
-from apps.core.content_library import content_library_dir, content_library_roots
+from apps.core.content_library import content_library_dir, content_library_roots, organization_content_library_dir
+from apps.templates_app.publication import provider_lock, require_complete
 from apps.templates_app.models import DocumentTemplate, TemplateBlock
 from apps.templates_app.placeholders import convert_text
 
@@ -197,9 +199,23 @@ def _template_matches_defaults(template: DocumentTemplate, defaults: dict) -> bo
     return all(getattr(template, field) == defaults[field] for field in stable_fields)
 
 
-@transaction.atomic
-def sync_prepared_templates(*, deactivate_missing=False):
+def sync_prepared_templates(*, deactivate_missing=False, timeout=None):
     """Index prepared packages without overwriting database/admin templates."""
+    with indexed_catalog(deactivate_missing=deactivate_missing, timeout=timeout) as results:
+        return results
+
+
+@contextmanager
+def indexed_catalog(*, deactivate_missing=False, timeout=None):
+    """Keep index and subsequent package reads on one publication."""
+    root = organization_content_library_dir()
+    with provider_lock(root, timeout=timeout):
+        require_complete(root)
+        yield _sync_prepared_templates(deactivate_missing=deactivate_missing)
+
+
+@transaction.atomic
+def _sync_prepared_templates(*, deactivate_missing):
     prepared_roots = [root / PREPARED_TEMPLATE_DIR for root in content_library_roots()]
     if not any(root.exists() for root in prepared_roots):
         # A local provider may be intentionally absent in a development checkout,

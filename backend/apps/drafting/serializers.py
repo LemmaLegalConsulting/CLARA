@@ -1,4 +1,5 @@
 from apps.drafting import opposing_filing
+from apps.drafting.plan_snapshots import public_plan
 from apps.drafting.revisions import validation_state
 from apps.drafting.services import normalize_status, workflow_step_payload
 from apps.matters.serializers import matter_to_dict
@@ -20,7 +21,7 @@ def session_to_dict(session):
         "authorProfile": session.author_profile,
         "templateData": session.template_data,
         "goal": session.goal,
-        "draftPlan": session.draft_plan,
+        "draftPlan": public_plan(session.draft_plan),
         "missingInformation": session.missing_information,
         "selectedTemplateIds": session.selected_template_ids,
         "instructions": session.instructions,
