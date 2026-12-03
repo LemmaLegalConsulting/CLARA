@@ -264,9 +264,13 @@ for (const outcome of ["answer", "failure", "conflict", "return before answer", 
       releaseArchive.resolve();
       await expect(transcript).toContainText("Archived shelf record.");
       await expect(submit.locator(".spin")).toHaveCount(0);
+      await expect(page.getByRole("status").filter({ hasText: /Searching sources…/ })).toHaveCount(0);
       if (outcome === "return before answer") {
         await picker.press("ArrowUp");
-        await expect(page.getByRole("status")).toHaveText("Searching sources…");
+        // The history loader and search each keep a persistent live region.
+        const searching = page.getByRole("status").filter({ hasText: /^Searching sources…$/ });
+        await expect(searching).toHaveCount(1);
+        await expect(searching).toBeVisible();
         await expect(transcript).toContainText(question);
         await expect(submit).toBeDisabled();
         releaseSearch.resolve();
@@ -331,6 +335,7 @@ test("archive history can be retried and a superseded read cannot replace it", a
   ];
   const firstRead = Promise.withResolvers();
   const releaseFirst = Promise.withResolvers();
+  const firstSettled = Promise.withResolvers();
   let secondReads = 0;
   await page.route("**/api/research/**", async (route) => {
     expect(route.request().method()).toBe("GET");
@@ -341,9 +346,13 @@ test("archive history can be retried and a superseded read cannot replace it", a
     } else if (id === 13 && ++secondReads === 1) {
       return route.fulfill({ status: 503, json: { error: "Synthetic history unavailable" } });
     }
-    return route.fulfill({ json: { threads, currentThreadId: 11, messages: [
-      { role: "assistant", content: `History for shelf ${id || 11}.`, usedAi: false },
-    ] } });
+    try {
+      await route.fulfill({ json: { threads, currentThreadId: 11, messages: [
+        { role: "assistant", content: `History for shelf ${id || 11}.`, usedAi: false },
+      ] } });
+    } finally {
+      if (id === 12) firstSettled.resolve();
+    }
   });
   const picker = page.getByRole("combobox", { name: "Research chat threads" });
   const transcript = page.getByLabel("Research conversation");
@@ -354,15 +363,23 @@ test("archive history can be retried and a superseded read cannot replace it", a
   try {
     await picker.press("ArrowDown");
     await expect(page.getByRole("alert")).toContainText("Synthetic history unavailable");
-    await expect(transcript).toHaveCount(0);
+    // A stable aria-controls target may stay mounted, but must be empty and hidden.
+    await expect(transcript).toBeEmpty();
+    await expect(transcript).toHaveCSS("display", "none");
+    await expect(transcript).toBeHidden();
+    await expect(page.getByRole("region", { name: "Research conversation" })).toHaveCount(0);
     await page.getByRole("button", { name: "Retry loading conversation" }).click();
     await expect(transcript).toContainText("History for shelf 13.");
   } finally {
     releaseFirst.resolve();
   }
+  await firstSettled.promise;
   await expect(picker).toBeFocused();
   await expect(picker).toHaveValue("13");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(transcript).toHaveText(/History for shelf 13\./);
+  await expect(transcript).toBeVisible();
+  await expect(transcript.locator(".research-message")).toHaveCount(1);
+  await expect(page.getByText(/History for shelf (11|12)\./)).toHaveCount(0);
   expect(secondReads).toBe(2);
 });
