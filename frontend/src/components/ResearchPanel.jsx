@@ -118,6 +118,7 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
   const [historyEdit, setHistoryEdit] = useState(null);
   const visit = React.useRef(null);
   const picker = React.useRef(null);
+  const questionInput = React.useRef(null);
   const [turn, setTurn] = useState(null);
   const [history, setHistory] = useState(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
@@ -197,6 +198,8 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
 
   React.useLayoutEffect(() => {
     visit.current = { routeId };
+    // Selecting a conversation is a request to read it, even if the last was collapsed.
+    setShowHistory(true);
     return () => { visit.current = null; };
   }, [routeId]);
 
@@ -256,6 +259,13 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
     const submitted = {
       threadId: currentThreadId, response, resultQuery: lastQuery,
     };
+    // A new answer must be visible even if earlier history was collapsed.
+    if (useAi) setShowHistory(true);
+    // Disabling the submit button otherwise drops keyboard focus onto the body.
+    // Move it now, never when a delayed answer returns on a different route.
+    if (event.nativeEvent.submitter?.matches(":focus-visible")) {
+      questionInput.current?.focus({ preventScroll: true });
+    }
     const pendingMessages = useAi ? [...messages, { role: "user", content: trimmedQuery }] : messages;
     setTurn({ ...submitted, pending: true, messages: pendingMessages });
     setError("");
@@ -328,7 +338,7 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
       await api.clearResearchHistory(currentThreadId);
       setHistory((value) => value?.routeId === routeId ? { ...value, messages: [] } : value);
       setTurn(null);
-      if (visit.current === origin) setShowHistory(false);
+      if (visit.current === origin) setShowHistory(true);
     }
     catch (err) {
       if (visit.current !== origin) return;
@@ -496,19 +506,18 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
             <option value="">Current chat</option>
             {threads.filter((thread) => !thread.active).map((thread) => <option key={thread.id} value={thread.id}>{thread.preview}</option>)}
           </select>
-          <button className="text-link-button" type="button" onClick={() => setShowHistory((value) => !value)}><History size={15} /> {showHistory ? "Hide history" : "View history"}</button>
+          <button className="text-link-button" type="button" disabled={!messages.length} aria-expanded={showHistory && messages.length > 0} aria-controls="research-transcript" onClick={() => setShowHistory((value) => !value)}><History size={15} /> History</button>
           <button className="text-link-button" type="button" disabled={!ready || Boolean(historyEdit) || turn?.pending} onClick={newChat}><Plus size={15} /> New chat</button>
           <button className="text-link-button danger" type="button" disabled={Boolean(historyEdit) || turn?.pending || !ready || !!selectedThreadId || !messages.length} onClick={clearHistory}><Trash2 size={15} /> Clear</button>
         </div>
-        {!ready && !history?.error && !threadMissing && <p role="status">Loading conversation…</p>}
+        <div role="status" aria-atomic="true">{!ready && !history?.error && !threadMissing ? "Loading conversation…" : ""}</div>
         {history?.routeId === routeId && history.error && (
           <div className="inline-error" role="alert">
             {history.error}
             <button className="btn btn-light" type="button" onClick={retryHistory}>Retry loading conversation</button>
           </div>
         )}
-        {useAi && showHistory && messages.length > 0 && (
-          <div className="research-transcript" role="region" aria-label="Research conversation">
+          <div id="research-transcript" className="research-transcript" hidden={!showHistory || !messages.length} tabIndex={0} role="region" aria-label="Research conversation">
             {messages.map((message, index) => (
               <div key={`${message.role}-${index}`} className={`research-message ${message.role}`}>
                 <strong>{researchSpeaker(message)}</strong>
@@ -518,7 +527,6 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
               </div>
             ))}
           </div>
-        )}
         <div className="research-mode-row">
           <label className="research-ai-toggle">
             <input
@@ -579,9 +587,9 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
         <div className="research-question">
           <label className="field">
             <span>Research question</span>
-            <textarea className="form-control"
+            <textarea ref={questionInput} className="form-control"
               value={query}
-              readOnly={readOnly}
+              readOnly={readOnly || !ready}
               onChange={(event) => setDraft({ threadId: currentThreadId, text: event.target.value })}
             />
           </label>
@@ -630,12 +638,13 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
           {useAi ? "Ask sources with AI" : "Search sources without AI"}
         </button>
       </form>
-      {visibleTurn?.pending && <p role="status">Searching sources…</p>}
+      <div role="status" aria-atomic="true">
+        {visibleTurn?.pending ? "Searching sources…" : !visibleTurn?.error && lastSearchUsedAi !== null ? (
+          <><strong>{lastSearchUsedAi ? "AI wrote the answer" : "Searched without AI"}</strong> · {lastQuery}</>
+        ) : ""}
+      </div>
       {(error || (visibleTurn?.error && !visibleTurn.conflict)) && (
         <div className="inline-error" role="alert">{error || visibleTurn.error}</div>
-      )}
-      {lastSearchUsedAi !== null && (
-        <p role="status"><strong>{lastSearchUsedAi ? "AI wrote the answer" : "Searched without AI"}</strong> · {lastQuery}</p>
       )}
       {results.length > 0 && (
         <CaseFacetBrowser
