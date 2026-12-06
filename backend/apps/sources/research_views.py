@@ -27,13 +27,14 @@ from django.http import JsonResponse
 from apps.ai.openai_client import OpenAIBackendError, OpenAICompatibleClient
 from apps.ai.prompt_catalog import PromptRenderError, render_prompt
 from apps.ai.web_search import (
-    MAX_QUESTION_CHARS, WebSearchClient, WebSearchUnavailable, allowed_domains, apparent_case_detail, web_search_enabled,
+    WebSearchClient, WebSearchUnavailable, allowed_domains, web_search_enabled,
 )
 from apps.core.http import api_login_required, json_body, method_not_allowed
 from apps.core.views import default_jurisdiction_for_user
 from apps.matters.services import matter_for_user
 from apps.sources.ordinances import notice_snippet, pending_notices
 from apps.sources.research import engine, expansion_status
+from apps.sources.research.citations import canonical_public_code_citation
 from apps.sources.research.corpus import CORPORA, CORPUS_LABELS
 from apps.sources.research.expansion import MODES
 from apps.sources.research.facets import FILTER_ONLY_FIELDS, facet_fields
@@ -360,6 +361,17 @@ def research_search_status(request):
     })
 
 
+# Only these fixed topic questions or a parsed public citation can leave CLARA.
+_WEB_TOPICS = {
+    "eviction-notice": ("Ohio eviction notices", "What notice does Ohio law require before filing an eviction?"),
+    "security-deposits": ("Ohio security deposits", "What does Ohio law require for security deposits?"),
+    "landlord-repairs": ("Ohio landlord repair duties", "What repair duties does Ohio law impose on residential landlords?"),
+    "federal-housing-notice": ("Federal housing notice rules", "What federal notice requirements apply to covered rental housing?"),
+    "disability-accommodations": ("Housing disability accommodations", "What reasonable accommodations does federal fair housing law require?"),
+}
+_MAX_WEB_CITATION_CHARS = 80
+
+
 @api_login_required
 def research_web(request):
     """Discover public sources, without opening a matter or writing a thread."""
@@ -371,18 +383,24 @@ def research_web(request):
     except (ValueError, OSError):
         domains = []
     if request.method == "GET":
-        return JsonResponse({"available": bool(domains), "maxQueryLength": MAX_QUESTION_CHARS})
+        return JsonResponse({
+            "available": bool(domains),
+            "topics": [{"id": key, "label": label} for key, (label, _) in _WEB_TOPICS.items()] if domains else [],
+            "maxCitationLength": _MAX_WEB_CITATION_CHARS,
+        })
     if not domains:
         return JsonResponse({"error": "Public web search is not available."}, status=503)
 
     body = json_body(request)
     if set(body) != {"query"} or not isinstance(body["query"], str):
-        return JsonResponse({"error": "Send only a public legal research question."}, status=400)
-    query = body["query"].strip()
-    if not query or len(query) > MAX_QUESTION_CHARS or any(ord(char) < 32 for char in query):
-        return JsonResponse({"error": f"Enter a single question of at most {MAX_QUESTION_CHARS} characters."}, status=400)
-    if apparent_case_detail(query):
-        return JsonResponse({"error": "Ask a general legal question without specifics from a case."}, status=400)
+        return JsonResponse({"error": "Choose a general topic or enter a public statute or rule citation."}, status=400)
+    selection = body["query"].strip()
+    if selection in _WEB_TOPICS:
+        query = _WEB_TOPICS[selection][1]
+    elif len(selection) <= _MAX_WEB_CITATION_CHARS and (authority := canonical_public_code_citation(selection)):
+        query = f"What does {authority} require, what is its general scope, and is it currently in effect or amended?"
+    else:
+        return JsonResponse({"error": "Choose a general topic or enter only a public statute or rule citation, such as R.C. 5321.04."}, status=400)
 
     try:
         result = WebSearchClient().search(

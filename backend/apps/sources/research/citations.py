@@ -270,3 +270,28 @@ def strip_citations(text, citations):
     for citation in citations:
         remaining = remaining.replace(citation.matched_text, " ")
     return remaining
+
+
+_FEDERAL_REGISTER = re.compile(r"([0-9]{1,3}) Fed\. Reg\. ([0-9]{1,7})", re.IGNORECASE)
+_USC_HYPHENATED = re.compile(
+    r"([0-9]{1,2}) U\.S\.C\. ?(?:§ ?)?([0-9]{1,5}[a-z]?(?:-[0-9]{1,5}[a-z]?)+)", re.IGNORECASE
+)
+_PUBLIC_CODE_KINDS = {"revised_code", "administrative_code", "federal_code"}
+
+
+def canonical_public_code_citation(raw):
+    """Allow only bare statutes, rules, and Federal Register citations."""
+    authority = str(raw or "").strip()
+    register = _FEDERAL_REGISTER.fullmatch(authority)
+    if register:
+        return f"{register[1]} Fed. Reg. {register[2]}"
+    federal_code = _USC_HYPHENATED.fullmatch(authority)
+    if federal_code:
+        return f"{federal_code[1]} U.S.C. {federal_code[2].lower()}"
+    spans = find_citation_spans(authority)
+    if len(spans) != 1:
+        return ""
+    citation, span = spans[0]
+    if span != (0, len(authority)) or citation.kind not in _PUBLIC_CODE_KINDS:
+        return ""
+    return citation.normalized

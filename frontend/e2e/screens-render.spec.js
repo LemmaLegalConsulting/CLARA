@@ -917,12 +917,12 @@ for (const extension of ["docx", "pdf"]) {
   });
 }
 
-test("Research web search is explicit and sends only the public question", async ({ page }, testInfo) => {
+test("Research web search is explicit and sends only a selected topic", async ({ page }, testInfo) => {
   const sent = [];
   const source = "https://codes.ohio.gov/ohio-revised-code/section-5321.16";
   await page.route("**/api/research/web/", (route) => {
     if (route.request().method() === "GET") {
-      return route.fulfill({ json: { available: true, maxQueryLength: 600 } });
+      return route.fulfill({ json: { available: true, maxCitationLength: 80, topics: [{ id: "security-deposits", label: "Ohio security deposits" }] } });
     }
     sent.push(route.request().postDataJSON());
     return route.fulfill({ json: { sources: [{ url: source, title: "Ohio security deposit law", trustLabel: "Official government website" }] } });
@@ -931,17 +931,17 @@ test("Research web search is explicit and sends only the public question", async
   await page.goto("/research/search");
   const toggle = page.getByText("Search the public web", { exact: true });
   await expect(toggle).toBeVisible();
-  const query = page.getByRole("textbox", { name: "Public legal question" });
+  const query = page.getByRole("combobox", { name: "Public legal topic" });
   await expect(query).not.toBeVisible();
   expect(sent).toEqual([]);
   await toggle.press("Enter");
   await expect(query).toHaveValue("");
-  await expect(query).toHaveAccessibleDescription(/leave out all case details/i);
-  await query.fill("What does Ohio law require for security deposits?");
-  await query.press("Enter");
+  await expect(query).toHaveAccessibleDescription(/case details stay in clara/i);
+  await query.selectOption("security-deposits");
+  await page.getByRole("button", { name: "Find public sources" }).press("Enter");
   await expect(page.getByRole("status").filter({ hasText: /Open the originals to verify/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "Ohio security deposit law" })).toHaveAttribute("href", source);
-  expect(sent).toEqual([{ query: "What does Ohio law require for security deposits?" }]);
+  expect(sent).toEqual([{ query: "security-deposits" }]);
   expect(errors).toEqual([]);
   await testInfo.attach("research-web-synthetic", { body: await page.screenshot(), contentType: "image/png" });
 });

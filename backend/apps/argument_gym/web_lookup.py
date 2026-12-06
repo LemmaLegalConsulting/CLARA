@@ -3,31 +3,18 @@
 The main run argues from the incorporated library: text CLARA holds, with
 provenance. This check asks the web the questions that library could not
 answer -- an authority the brief cites that the library does not hold, a rule
-whose reach the applicability check could not settle, or a rule the brief
-relies on loosely, without a citation, that the argument map shows. It is kept apart on purpose:
+whose reach the applicability check could not settle. It is kept apart on purpose:
 
     open questions       (from the applicability check: authorities the library does not
                           hold, and readings it could not settle)
-      -> question planner  (model, inside the provider boundary: de-identified legal questions)
-      -> privacy guard     (deterministic: drop any question carrying case facts that identify)
-      -> web search        (provider web-search tool, outside the boundary, trusted domains only)
-      -> reviewer          (model, inside the boundary: what the web answers mean for this brief)
+      -> fixed questions about parsed public authorities (no case prose)
+      -> web search (provider web-search tool, outside the boundary)
+      -> reviewer (inside the boundary: what the web answers mean for this brief)
 
-Nothing here feeds the opponent, judge, or coach; the main run has finished
-before this starts and its verdict does not count these findings. Each finding
-is stored with ``basis="web"``, carries the trust tier of every source it rests
-on, is never more than medium severity, and is marked a lead to check when its
-only sources are legal aid sites. A finding that disagrees with the library is
-reported as a conflict, and the library is presumed right.
-
-Why the question planner exists: looking a citation up on its own cannot find
-the commonest error, which is a correct rule applied to facts it does not
-reach. "What does 15 U.S.C. 9058 say?" has a true answer that does not mention
-the brief's building. The question that finds the flaw carries the legally
-relevant facts -- the kind of property, the program, the financing -- and
-nothing that identifies the client. On Azure OpenAI the search runs on
-Grounding with Bing outside the Azure data boundary, so the guard is enforced
-in code, not left to the planner's instructions.
+The external step sees only a canonical public citation in a fixed question.
+It does not see the argument, case facts, or the model's assessment. The
+reviewer can reason about applicability after retrieval, inside the boundary.
+Nothing here feeds the opponent, judge, or coach or changes the main verdict.
 """
 
 from __future__ import annotations
@@ -44,7 +31,7 @@ from apps.ai.web_search import (
     web_search_enabled,
 )
 from apps.argument_gym.pipeline import Stage, choice, clean, dumps
-from apps.sources.research.citations import find_citation_spans
+from apps.sources.research.citations import canonical_public_code_citation, find_citation_spans
 
 
 MAX_QUESTIONS = 4
@@ -88,7 +75,9 @@ def open_questions(applicability_report):
     return missing + unsettled
 
 
-# Privacy guard
+# Legacy question checks
+# These helpers characterize the old prose filter in regression tests. The
+# outbound automatic path no longer relies on guessing what text is private.
 
 
 VERBATIM_WORDS = 8
@@ -170,58 +159,21 @@ def privacy_check(question, *, blocked_phrases, brief_text=""):
 # Question planning
 
 
-def _fallback_questions(open_items):
-    """Without a model: one plain question per statute or rule the library does not hold."""
+def _authority_questions(open_items):
     questions = []
-    for item in open_items:
-        if item["reason"] != "not_in_library" or item.get("kind") in {"reporter", "ohio_public_domain"}:
+    for authority in dict.fromkeys(canonical_public_code_citation(item["authority"]) for item in open_items):
+        if not authority:
             continue
-        questions.append(
-            {
-                "question": (
-                    f"What does {item['authority']} require, to whom and to what kinds of property or "
-                    "programs does it apply, and is it currently in effect or recently amended?"
-                ),
-                "authority": item["authority"],
-                "why": "The brief relies on this authority and CLARA's library does not hold it.",
-                "unitIds": [],
-            }
-        )
+        questions.append({
+            "question": (
+                f"What does {authority} require, what is its general scope, "
+                "and is it currently in effect or amended?"
+            ),
+            "authority": authority,
+            "why": "The library did not settle this public authority.",
+            "unitIds": [],
+        })
     return questions[:MAX_QUESTIONS]
-
-
-def plan_questions(argument_map, open_items, main_findings, *, jurisdiction, llm_client=None):
-    def parse(payload):
-        cleaned = []
-        for item in payload.get("questions") or []:
-            if not isinstance(item, dict):
-                continue
-            question = clean(item.get("question"), limit=600)
-            if not question:
-                continue
-            cleaned.append(
-                {
-                    "question": question,
-                    "authority": clean(item.get("authority"), limit=200),
-                    "why": clean(item.get("why"), limit=400),
-                    "unitIds": [str(value) for value in item.get("unitIds") or []][:4],
-                }
-            )
-        return cleaned[:MAX_QUESTIONS]
-
-    return Stage("web_questions", llm_client=llm_client).run(
-        prompt_key="argument_gym.web_questions",
-        context={
-            "jurisdiction": jurisdiction or "the filing jurisdiction",
-            "argument_map": dumps(argument_map),
-            "open_questions": dumps(open_items),
-            "main_findings": dumps(main_findings),
-            "max_questions": MAX_QUESTIONS,
-        },
-        parse=parse,
-        fallback=lambda: _fallback_questions(open_items),
-        empty_key="questions",
-    )
 
 
 # Review
@@ -378,20 +330,7 @@ def run_web_lookup(
 
     open_items = open_questions(applicability_report)
     report["openQuestions"] = open_items
-    questions, trace = plan_questions(
-        argument_map, open_items, main_findings, jurisdiction=jurisdiction, llm_client=llm_client
-    )
-    report["stages"].append(trace)
-
-    blocked = identifying_phrases(brief_text, matter_context)
-    allowed = []
-    for question in questions:
-        reason = privacy_check(question["question"], blocked_phrases=blocked, brief_text=brief_text)
-        if reason:
-            # The question itself is not echoed: it is what failed the guard.
-            report["withheld"].append({"authority": question["authority"], "reason": reason})
-        else:
-            allowed.append(question)
+    allowed = _authority_questions(open_items)
     report["questions"] = allowed
 
     from apps.argument_gym.pipeline import ai_enabled  # local: keeps import order simple
@@ -415,9 +354,7 @@ def run_web_lookup(
 
     if not allowed:
         report["summary"] = (
-            "Web lookup ran and asked nothing: the main checks left no open question of law for the web."
-            if not report["withheld"]
-            else "Web lookup ran but withheld every question it planned, because each carried case details."
+            "Web lookup sent no query: there was no unresolved statute or rule in a supported citation format."
         )
         return report, []
     if not searched:

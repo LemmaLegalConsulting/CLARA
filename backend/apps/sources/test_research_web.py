@@ -35,6 +35,9 @@ class ResearchWebTests(TestCase):
             {"query": "Ohio notice law", "matterId": 42},
             {"query": "Ohio notice law", "history": []},
             {"query": "What applies to case no. 26-12345?"},
+            {"query": "Can a tenant be evicted after paying through a basement window using unmarked envelopes?"},
+            {"query": "R.C. 5321.04 tenant paid using unmarked envelopes"},
+            {"query": "2020-Ohio-1234"},
             {"query": "When is my client's hearing?"},
             {"query": "Can someone be evicted from 1 Main Street?"},
             {"query": "Can you look up jane@example.org?"},
@@ -63,10 +66,18 @@ class ResearchWebTests(TestCase):
         search.return_value.search.return_value = WebSearchResult(
             question, "Provider prose should not be published", citations, [{"type": "search"}]
         )
-        response = self.post({"query": question})
+        response = self.post({"query": "security-deposits"})
         self.assertEqual(response.json(), {"sources": [{"url": official, "title": "Source", "trustLabel": "Official"}]})
         args, kwargs = search.return_value.search.call_args
         self.assertEqual(args, (question,))
+        self.assertTrue(kwargs["restrict"])
+
+    @patch("apps.sources.research_views.WebSearchClient")
+    def test_public_citation_builds_the_question_server_side(self, search):
+        search.return_value.search.return_value = WebSearchResult("", "", [], [])
+        self.assertEqual(self.post({"query": "ORC § 5321.04"}).status_code, 200)
+        args, kwargs = search.return_value.search.call_args
+        self.assertEqual(args, ("What does R.C. 5321.04 require, what is its general scope, and is it currently in effect or amended?",))
         self.assertTrue(kwargs["restrict"])
 
     @patch("apps.sources.research_views.WebSearchClient")
@@ -74,7 +85,7 @@ class ResearchWebTests(TestCase):
         for error in (WebSearchUnavailable("internal provider error"), ImportError("internal provider error")):
             with self.subTest(error=type(error)):
                 search.return_value.search.side_effect = error
-                response = self.post({"query": "Ohio notice law"})
+                response = self.post({"query": "eviction-notice"})
                 self.assertEqual(response.status_code, 503)
                 self.assertNotIn("internal provider error", response.content.decode())
 

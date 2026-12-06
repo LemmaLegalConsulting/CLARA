@@ -6,7 +6,9 @@ export function ResearchWebSearch() {
   const labelId = useId();
   const helpId = useId();
   const [settings, setSettings] = useState(null);
-  const [query, setQuery] = useState("");
+  const [topic, setTopic] = useState("");
+  const [citation, setCitation] = useState("");
+  const query = topic === "citation" ? citation.trim() : topic;
   const [busy, setBusy] = useState(false);
   const [sources, setSources] = useState(null);
   const [error, setError] = useState("");
@@ -42,14 +44,20 @@ export function ResearchWebSearch() {
       <summary>Search the public web</summary>
       <div className="disclosure-body">
         <form onSubmit={submit}>
-          <label className="field" htmlFor={labelId}>Public legal question</label>
-          <input id={labelId} className="form-control" value={query}
-            maxLength={settings.maxQueryLength} aria-describedby={helpId}
-            onChange={(event) => setQuery(event.target.value)} />
-          <p id={helpId} className="field-help">
-            Ask a general legal question. This goes to an external search provider; leave out all case details.
-          </p>
-          <button className="btn btn-light" type="submit" disabled={busy || !query.trim()}>Find public sources</button>
+          <label className="field" htmlFor={labelId}>Public legal topic</label>
+          <select id={labelId} className="form-control" value={topic} aria-describedby={helpId}
+            onChange={(event) => setTopic(event.target.value)}>
+            <option value="">Choose a topic</option>
+            {settings.topics.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            <option value="citation">Look up a statute or rule</option>
+          </select>
+          {topic === "citation" && <label className="field">
+            Public citation
+            <input className="form-control" value={citation} maxLength={settings.maxCitationLength}
+              placeholder="R.C. 5321.04" onChange={(event) => setCitation(event.target.value)} />
+          </label>}
+          <p id={helpId} className="field-help">Searches public sources only. Case details stay in CLARA.</p>
+          <button className="btn btn-light" type="submit" disabled={busy || !query}>Find public sources</button>
         </form>
         <div role="status">
           {busy && "Searching public sources…"}

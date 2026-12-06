@@ -286,25 +286,42 @@ class WebLookupTests(TestCase):
         )
         return report, graded, search, units
 
-    def test_only_questions_that_pass_the_guard_are_sent_and_the_withheld_ones_are_reported(self):
+    def test_automatic_lookup_sends_no_unidentified_case_facts(self):
+        case_fact = "a tenant paid rent with unmarked envelopes through a basement window"
         report, _graded, search, _units = self.run_lookup(
-            questions=[
-                {"question": "Does the CARES Act notice apply to workforce housing owned by a housing authority affiliate with a conventional loan?", "authority": "CARES Act"},
-                {"question": "Is jordan avery's home covered by the CARES Act?", "authority": "CARES Act"},
-                {"question": "Does Ohio law allow eviction from 1 main street?", "authority": "Ohio statute"},
-            ],
+            questions=[{"question": f"Does the rule apply when {case_fact}?", "authority": "R.C. 5321.04"}],
+            applicability_report={
+                "authorities": [
+                    {"authority": f"R.C. 5321.04 ({case_fact})", "kind": "revised_code", "held": False},
+                    {"authority": "R.C. 1923.04", "kind": "revised_code", "held": False},
+                ],
+                "assessments": [{"authority": "R.C. 1923.04", "verdict": "unclear_on_facts", "condition": case_fact}],
+            },
             citations=["https://www.govinfo.gov/a"],
             findings=[],
         )
         self.assertEqual(len(search.questions), 1)
-        self.assertNotIn("Jordan", search.questions[0])
-        self.assertEqual(len(report["withheld"]), 2)
-        self.assertNotIn("avery", json.dumps(report["withheld"]).casefold())
+        self.assertIn("R.C. 1923.04", search.questions[0])
+        self.assertNotIn(case_fact, search.questions[0])
+        self.assertEqual(report["questions"][0]["authority"], "R.C. 1923.04")
+
+    def test_automatic_lookup_sends_nothing_without_bare_public_code(self):
+        report, _graded, search, _units = self.run_lookup(
+            questions=[{"question": "Can eviction proceed after three handwritten receipts were lost?"}],
+            citations=[],
+            findings=[],
+        )
+        self.assertEqual(search.questions, [])
+        self.assertIn("sent no query", report["summary"])
 
     def test_findings_are_capped_and_a_finding_resting_only_on_legal_aid_is_a_lead(self):
         question = {"question": "Does the CARES Act notice apply to housing with no federal assistance?", "authority": "CARES Act"}
         _report, graded, _search, _units = self.run_lookup(
             questions=[question],
+            applicability_report={
+                "authorities": [{"authority": "15 U.S.C. 9058", "kind": "federal_code", "held": False}],
+                "assessments": [],
+            },
             citations=["https://www.govinfo.gov/a", "https://www.ohiolegalhelp.org/b", "https://www.reddit.com/c"],
             findings=[
                 {"kind": "challenge", "finding": "Not a covered property", "argument": "a", "severity": "high",
