@@ -290,15 +290,16 @@ class WebLookupTests(TestCase):
         report, _graded, search, _units = self.run_lookup(
             questions=[
                 {"question": "Does the CARES Act notice apply to workforce housing owned by a housing authority affiliate with a conventional loan?", "authority": "CARES Act"},
-                {"question": "Is Jordan Avery's home covered by the CARES Act?", "authority": "CARES Act"},
+                {"question": "Is jordan avery's home covered by the CARES Act?", "authority": "CARES Act"},
+                {"question": "Does Ohio law allow eviction from 1 main street?", "authority": "Ohio statute"},
             ],
             citations=["https://www.govinfo.gov/a"],
             findings=[],
         )
         self.assertEqual(len(search.questions), 1)
         self.assertNotIn("Jordan", search.questions[0])
-        self.assertEqual(len(report["withheld"]), 1)
-        self.assertNotIn("Jordan", json.dumps(report["withheld"]))
+        self.assertEqual(len(report["withheld"]), 2)
+        self.assertNotIn("avery", json.dumps(report["withheld"]).casefold())
 
     def test_findings_are_capped_and_a_finding_resting_only_on_legal_aid_is_a_lead(self):
         question = {"question": "Does the CARES Act notice apply to housing with no federal assistance?", "authority": "CARES Act"}

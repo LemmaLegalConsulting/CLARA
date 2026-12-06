@@ -39,6 +39,7 @@ from apps.ai.web_search import (
     UNLISTED,
     WebSearchClient,
     WebSearchUnavailable,
+    apparent_case_detail,
     trust_tiers,
     web_search_enabled,
 )
@@ -90,19 +91,6 @@ def open_questions(applicability_report):
 # Privacy guard
 
 
-IDENTIFYING_PATTERNS = (
-    ("a street address", re.compile(
-        r"\b\d{1,6}\s+(?:[A-Z][a-z]+\s){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|"
-        r"Boulevard|Blvd|Way|Place|Pl|Circle|Cir|Parkway|Pkwy|Terrace|Ter)\b\.?")),
-    ("a date", re.compile(
-        r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b"
-        r"|\b\d{1,2}/\d{1,2}/\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b")),
-    ("a dollar amount", re.compile(r"\$\s?\d")),
-    ("a case number", re.compile(r"\b(?:case\s+no\.?|CV|CVG|CVF|CA)[\s-]*\d{2,}[-\d]*", re.I)),
-    ("an email address", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b")),
-    ("a telephone number", re.compile(r"\(?\b\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b")),
-    ("a unit number", re.compile(r"\b(?:Unit|Apt\.?|Apartment|Suite)\s+#?\w+\b")),
-)
 VERBATIM_WORDS = 8
 
 
@@ -161,11 +149,10 @@ def _without_citations(text):
 
 def privacy_check(question, *, blocked_phrases, brief_text=""):
     """The reason a question may not be sent, or empty if it may."""
-    for label, pattern in IDENTIFYING_PATTERNS:
-        if pattern.search(question):
-            return f"It contains {label}."
+    if detail := apparent_case_detail(question):
+        return f"It contains {detail}."
     for phrase in blocked_phrases:
-        if re.search(rf"\b{re.escape(phrase)}\b", question):
+        if re.search(rf"\b{re.escape(phrase)}\b", question, re.IGNORECASE):
             return f"It contains a name from the brief or the case ({phrase[:1]}…)."
     # Citations are how a legal question names its subject, and they identify
     # no one; a question repeating "15 U.S.C. 9058(a)(2)" from the brief is not

@@ -27,6 +27,7 @@ import LegalServerSaveToggle from "./LegalServerSaveToggle.jsx";
 import { saveDefault } from "./legalServerSave.js";
 import { LibraryBrowser } from "./LibraryBrowser.jsx";
 import { ResearchSearch } from "./ResearchSearch.jsx";
+import { ResearchWebSearch } from "./ResearchWebSearch.jsx";
 import { CaseFacetBrowser, CitationPreviewModal, MarkdownResponse, SourceBrowserModal, SourceFullViewButton, isCaseLawCitation, isContentLibraryCitation } from "./MarkdownResponse.jsx";
 import { isConflict } from "../api/errors.js";
 import { paths } from "../routes/paths.js";
@@ -376,7 +377,10 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
           <Library size={15} /> Browse the library
         </button>
       </div>
-      {view === "search" && <ResearchSearch matter={matter} onOpenSource={openSource} />}
+      {view === "search" && <>
+        <ResearchWebSearch />
+        <ResearchSearch matter={matter} onOpenSource={openSource} />
+      </>}
       {view === "browse" && <LibraryBrowser onOpenSource={openSource} />}
       {view === "ask" && (
       <>
