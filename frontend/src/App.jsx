@@ -51,7 +51,7 @@ import { factRecommendationState } from "./components/factReviewState.js";
 import { mergeFactIds } from "./components/factReviewState.js";
 import { LawReview } from "./components/LawReview.jsx";
 import LegalServerSaveToggle from "./components/LegalServerSaveToggle.jsx";
-import { deliveryFromHeaders, saveDefault } from "./components/legalServerSave.js";
+import { deliveryFromHeaders, saveAvailability, saveDefault } from "./components/legalServerSave.js";
 import { saveResponseAsFile } from "./components/downloadFile.js";
 import { PackagePanel } from "./components/PackagePanel.jsx";
 import { ResearchPanel } from "./components/ResearchPanel.jsx";
@@ -894,6 +894,8 @@ export function App() {
     }
   }
 
+  const saveReviewedToLegalServer = saveDraftToLegalServer && saveAvailability({ bootstrapSave: boot?.legalserverSave }).available;
+
   async function exportDraftDocument(draftDocument, review = null) {
     if (!draftDocument) return;
     setExportBusy(true);
@@ -901,7 +903,7 @@ export function App() {
     setDraftDelivery(null);
     try {
       const response = review
-        ? await api.exportReviewedDraft(draftDocument.id, { ...review, saveToLegalServer: saveDraftToLegalServer })
+        ? await api.exportReviewedDraft(draftDocument.id, { ...review, saveToLegalServer: saveReviewedToLegalServer })
         : await api.exportDraft(draftDocument.id, { saveToLegalServer: saveDraftToLegalServer });
       await saveResponseAsFile(response, `draft-${draftDocument.id}.${draftDocument.exportFormat || "docx"}`);
       setDraftDelivery(deliveryFromHeaders(response));
@@ -1831,6 +1833,7 @@ export function App() {
             </div>
             {reviewedExport && reviewedExport.draft.id === draft?.id && (
               <ReviewedExportDialog
+                saveToLegalServer={saveReviewedToLegalServer}
                 onCancel={() => setReviewedExport(null)}
                 onConfirm={() => {
                   const { draft: reviewedDraft, revision, sessionRevision } = reviewedExport;

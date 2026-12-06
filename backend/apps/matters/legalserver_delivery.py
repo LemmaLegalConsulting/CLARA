@@ -278,6 +278,24 @@ def save_draft_ai_audit(draft, *, user, requested=True, client=None):
     )
 
 
+def save_reviewed_draft_ai_audit(draft, *, user, review, note_body, client=None):
+    """Deliver the review snapshot separately from the clean Word file."""
+    if not note_body:
+        return None
+    return save_case_note(
+        draft.session.matter,
+        user=user,
+        title=f"Reviewed AI drafting audit — {draft.title or 'Untitled draft'}"[:500],
+        body=note_body,
+        origin="ai_audit",
+        scope_key=(
+            f"reviewed-ai-audit:draft:{draft.pk}:version:{review.draft_revision}:"
+            f"{review.session_revision}:reviewer:{review.reviewer_id}"
+        ),
+        client=client,
+    )
+
+
 def save_document(
     matter,
     *,
@@ -532,7 +550,10 @@ def attach_delivery_headers(response, delivery, *, audit_delivery=None):
     response["X-LegalServer-Delivery-Message"] = message[:300]
     if audit_delivery is not None:
         response["X-LegalServer-AI-Audit"] = audit_delivery.status
-        audit_message = delivery_message(audit_delivery).encode("ascii", "replace").decode("ascii")
+        if audit_delivery.status == LegalServerDelivery.SKIPPED and delivery.status == LegalServerDelivery.SAVED:
+            audit_message = "The AI audit case note was not saved to LegalServer. Its history remains in CLARA."
+        else:
+            audit_message = delivery_message(audit_delivery).encode("ascii", "replace").decode("ascii")
         response["X-LegalServer-AI-Audit-Message"] = audit_message[:300]
     return response
 

@@ -14,6 +14,7 @@ from apps.drafting.models import DraftDocument, DraftExportReview, DraftingSessi
 from apps.exporting.services import render_docx_bytes
 from apps.exporting.docx_metadata import strip_ai_audit_metadata
 from apps.matters.models import Matter
+from apps.sources.connectors.legalserver import LegalServerError
 from apps.matters.legalserver_notes import ai_audit_case_note
 
 
@@ -174,13 +175,22 @@ class DraftAIAuditTests(TestCase):
             self.assertIn("DO NOT FILE", archive.read("word/document.xml").decode())
         self.assertEqual(DraftExportReview.objects.count(), 1)
 
-    @override_settings(ENABLE_DEMO_MATTERS=True, LEGALSERVER_ALLOW_WRITES=True)
-    def test_reviewed_delivery_uploads_clean_docx_without_case_note(self):
+    @override_settings(LEGALSERVER_ALLOW_WRITES=True)
+    def test_reviewed_export_uploads_clean_docx_and_separate_case_note(self):
         matter = self.draft.session.matter
-        matter.source_system = "Demo"
-        matter.save(update_fields=["source_system"])
-        reviewer = User.objects.create_user(username="test-delivery-reviewer")
+        matter.source_system = "LegalServer"
+        matter.raw_payload = {"matter_uuid": "30f3c285-511b-4ce7-b155-3f484fa5e2e4", "matter_database_id": 713}
+        matter.save(update_fields=["source_system", "raw_payload"])
+        reviewer = User.objects.create_user(username="test-delivery-reviewer", is_superuser=True)
         self.client.force_login(reviewer)
+        record_sections(self.draft, [
+            {"key": "defense", "label": "Defense", "body": "First AI paragraph.\n\nSecond AI paragraph."},
+            {"key": "alternative", "label": "Alternative", "body": "Alternative AI suggestion."},
+        ], origin="ai")
+        record_sections(self.draft, [
+            {"key": "defense", "label": "Defense", "body": "Reviewed human override."},
+            {"key": "unrelated", "label": "Human-only section", "body": "Unrelated human text."},
+        ], origin="human")
         self.draft.refresh_from_db()
         url = f"/api/drafts/{self.draft.pk}/export/"
         payload = {
@@ -190,28 +200,77 @@ class DraftAIAuditTests(TestCase):
             "saveToLegalServer": True,
         }
         with (
-            patch("apps.drafting.views.save_document", return_value=None) as document,
-            patch("apps.drafting.views.save_draft_ai_audit", return_value=None) as case_note,
+            patch("apps.drafting.views.user_can_access_matter", return_value=True),
+            patch("apps.matters.services.user_can_access_matter", return_value=True),
+            patch("apps.matters.legalserver_delivery.LegalServerClient") as connector,
         ):
+            remote = connector.return_value
+            remote.configured = True
+            remote.upload_matter_document.return_value = {"id": "test-document"}
+            remote.create_note.return_value = {"id": "test-note"}
             approved = self.client.post(url, payload, content_type="application/json")
             self.assertEqual(approved.status_code, 200)
-            document.assert_called_once()
-            case_note.assert_not_called()
-            sent = document.call_args.kwargs
+            self.assertEqual(approved["X-LegalServer-Delivery"], "saved")
+            self.assertEqual(approved["X-LegalServer-AI-Audit"], "saved")
+            remote.upload_matter_document.assert_called_once()
+            remote.create_note.assert_called_once()
+            note = remote.create_note.call_args.kwargs
+            self.assertEqual(remote.create_note.call_args.args, ("713",))
+            self.assertIn("AI suggestion, version 1 (not current)", note["body"])
+            self.assertIn("First AI paragraph.", note["body"])
+            self.assertIn("Human edit, version 2 (in reviewed document)", note["body"])
+            self.assertIn("Reviewed human override.", note["body"])
+            self.assertIn("Alternative AI suggestion.", note["body"])
+            self.assertIn("Section removed before review", note["body"])
+            self.assertIn("Reviewed by: test-delivery-reviewer", note["body"])
+            self.assertIn(hashlib.sha256(approved.content).hexdigest(), note["body"])
+            self.assertNotIn("Unrelated human text.", note["body"])
+            self.assertNotIn("Explain the notice defect.", note["body"])
+            self.assertNotIn("A landlord shall maintain fit premises.", note["body"])
+            self.assertFalse(note["upsert"])
+            sent = remote.upload_matter_document.call_args.kwargs
+            self.assertEqual(remote.upload_matter_document.call_args.args, (matter.raw_payload["matter_uuid"],))
             self.assertEqual(sent["content"], approved.content)
             self.assertTrue(sent["filename"].endswith("-reviewed.docx"))
             with zipfile.ZipFile(BytesIO(sent["content"])) as archive:
-                self.assertNotIn(b"DO NOT FILE", archive.read("word/document.xml"))
+                xml = archive.read("word/document.xml")
+                self.assertIn(b"Reviewed human override.", xml)
+                self.assertNotIn(b"DO NOT FILE", xml)
+                self.assertNotIn(b"First AI paragraph.", xml)
                 for info in archive.infolist():
                     self.assertNotIn(b"Legal Drafting Tool AI Audit JSON", archive.read(info))
-            self.assertEqual(len(draft_ai_audit(self.draft)["aiInteractions"]), 1)
+            self.assertEqual(len(draft_ai_audit(self.draft)["aiInteractions"]), 2)
             self.assertTrue(DraftExportReview.objects.filter(draft=self.draft, reviewer=reviewer).exists())
 
-            # Keep existing marked-export case-note behavior intact.
+            # A failed note write does not break the clean download or mask
+            # the distinction between an uploaded document and a failed note.
+            remote.create_note.side_effect = LegalServerError("simulated note failure")
+            retried = self.client.post(url, payload, content_type="application/json")
+            self.assertEqual(retried.status_code, 200)
+            self.assertEqual(retried["X-LegalServer-Delivery"], "saved")
+            self.assertEqual(retried["X-LegalServer-AI-Audit"], "failed")
+            self.assertEqual(remote.create_note.call_args.kwargs["external_id"], note["external_id"])
+            self.assertTrue(remote.create_note.call_args.kwargs["upsert"])
+
+            remote.reset_mock(side_effect=True)
+            with patch.object(User, "has_perm", side_effect=lambda perm: perm == "matters.write_legalserver_documents"):
+                limited = self.client.post(url, payload, content_type="application/json")
+            self.assertEqual(limited.status_code, 200)
+            self.assertEqual(limited["X-LegalServer-Delivery"], "saved")
+            self.assertEqual(limited["X-LegalServer-AI-Audit"], "skipped")
+            self.assertIn("case note was not saved", limited["X-LegalServer-AI-Audit-Message"])
+            remote.create_note.assert_not_called()
+
+            remote.reset_mock(side_effect=True)
+            plain = self.client.post(url, {**payload, "saveToLegalServer": False}, content_type="application/json")
+            self.assertEqual(plain.status_code, 200)
+            remote.create_note.assert_not_called()
+            remote.upload_matter_document.assert_not_called()
+
             marked = self.client.get(url, {"saveToLegalServer": "1"})
             self.assertEqual(marked.status_code, 200)
-            self.assertEqual(document.call_count, 2)
-            case_note.assert_called_once()
+            remote.create_note.assert_called_once()
+            self.assertNotEqual(remote.create_note.call_args.kwargs["external_id"], note["external_id"])
 
     def test_strip_audit_preserves_other_custom_properties(self):
         embedded = render_docx_bytes(self.draft)

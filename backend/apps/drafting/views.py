@@ -48,8 +48,10 @@ from apps.matters.legalserver_delivery import (
     attach_delivery_headers,
     save_document,
     save_draft_ai_audit,
+    save_reviewed_draft_ai_audit,
     wants_delivery,
 )
+from apps.matters.legalserver_notes import reviewed_ai_audit_case_note
 from apps.matters.models import MatterFact
 from apps.matters.serializers import fact_to_dict, matter_to_dict
 from apps.matters.route_aliases import resolve_matter_route_key
@@ -704,6 +706,7 @@ def export_draft(request, draft_id):
             return JsonResponse({"error": "Confirm that you reviewed this Word draft before exporting a clean copy."}, status=400)
         if draft.session.mode == "template_fill" or _workbook_template_path(draft):
             return JsonResponse({"error": "This review step applies to Word drafts, not filled templates or workbooks."}, status=400)
+        requested = wants_delivery(body, "documents", default=False)
         try:
             session_revision = parse_revision(body.get("sessionRevision"))
             with transaction.atomic():
@@ -713,18 +716,20 @@ def export_draft(request, draft_id):
                 draft = locked_draft_at_revision(draft.pk, body)
                 draft.session = session
                 response = export_document(draft, reviewed=True)
-                DraftExportReview.objects.create(
+                review = DraftExportReview.objects.create(
                     draft=draft,
                     reviewer=request.user,
                     draft_revision=draft.revision,
                     session_revision=session.revision,
                     content_sha256=hashlib.sha256(response.content).hexdigest(),
                 )
+                # Freeze the note against the same revisions as the Word bytes.
+                # The network write happens only after the transaction closes.
+                note_body = reviewed_ai_audit_case_note(draft, review) if requested else ""
         except ValueError as exc:
             return JsonResponse({"error": str(exc)}, status=400)
         except StaleRevision as exc:
             return _draft_conflict(exc)
-        requested = wants_delivery(body, "documents", default=False)
     else:
         if draft.session.mode == "template_fill":
             # Delivery was recorded by the background fill export; this is a read.
@@ -747,9 +752,10 @@ def export_draft(request, draft_id):
         origin="draft_export",
         scope_key=f"{'reviewed' if request.method == 'POST' else 'draft'}-export:draft:{draft.id}",
     )
-    # The reviewed export shares the clean document only. Detailed AI history
-    # stays in CLARA; the existing marked-draft delivery is unchanged.
-    audit_delivery = None if request.method == "POST" else save_draft_ai_audit(draft, user=request.user)
+    if request.method == "POST":
+        audit_delivery = save_reviewed_draft_ai_audit(draft, user=request.user, review=review, note_body=note_body)
+    else:
+        audit_delivery = save_draft_ai_audit(draft, user=request.user)
     return attach_delivery_headers(response, delivery, audit_delivery=audit_delivery)
 
 
