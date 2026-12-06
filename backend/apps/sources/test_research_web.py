@@ -71,10 +71,12 @@ class ResearchWebTests(TestCase):
 
     @patch("apps.sources.research_views.WebSearchClient")
     def test_provider_error_does_not_echo_private_content(self, search):
-        search.return_value.search.side_effect = WebSearchUnavailable("internal provider error")
-        response = self.post({"query": "Ohio notice law"})
-        self.assertEqual(response.status_code, 503)
-        self.assertNotIn("internal provider error", response.content.decode())
+        for error in (WebSearchUnavailable("internal provider error"), ImportError("internal provider error")):
+            with self.subTest(error=type(error)):
+                search.return_value.search.side_effect = error
+                response = self.post({"query": "Ohio notice law"})
+                self.assertEqual(response.status_code, 503)
+                self.assertNotIn("internal provider error", response.content.decode())
 
     def test_allowlist_is_kept_on_provider_retry(self):
         history = []

@@ -394,7 +394,7 @@ def research_web(request):
             ),
             restrict=True,
         )
-    except (WebSearchUnavailable, ValueError):
+    except (WebSearchUnavailable, ValueError, ImportError):
         return JsonResponse({"error": "Public web search could not run. CLARA’s library is still available."}, status=503)
 
     sources = []
