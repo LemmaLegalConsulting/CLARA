@@ -180,7 +180,9 @@ class DraftAIAuditTests(TestCase):
             self.assertIsNone(archive.testzip())
             self.assertEqual(custom_properties(archive), {REVIEW_REFERENCE_PROPERTY: str(logged.reference)})
             self.assertIn(b"custom-properties", archive.read("_rels/.rels"))
+            self.assertIn(b'<Relationships xmlns="', archive.read("_rels/.rels"))
             self.assertIn(b"custom-properties+xml", archive.read("[Content_Types].xml"))
+            self.assertIn(b'<Types xmlns="', archive.read("[Content_Types].xml"))
         with self.assertRaises(DraftExportReview.DoesNotExist):
             DraftExportReview.objects.get(reference=uuid4())
 
@@ -303,12 +305,17 @@ class DraftAIAuditTests(TestCase):
                     version = ET.SubElement(xml, f"{{{CUSTOM_NS}}}property", {"name": "Internal Form Version", "pid": "100"})
                     ET.SubElement(version, "text").text = "v2"
                     content = ET.tostring(xml)
+                if info.filename in {"[Content_Types].xml", "_rels/.rels"}:
+                    # Older CLARA exports used ElementTree's generated prefixes.
+                    content = ET.tostring(ET.fromstring(content))
                 updated.writestr(info, content)
         first, second = uuid4(), uuid4()
         referenced = embed_review_reference(embed_review_reference(source.getvalue(), first), second)
         with zipfile.ZipFile(BytesIO(referenced)) as archive:
             self.assertEqual(custom_properties(archive), {"Internal Form Version": "v2", REVIEW_REFERENCE_PROPERTY: str(second)})
             self.assertNotIn(str(first).encode(), archive.read("docProps/custom.xml"))
+            self.assertIn(b'<Types xmlns="', archive.read("[Content_Types].xml"))
+            self.assertIn(b'<Relationships xmlns="', archive.read("_rels/.rels"))
 
     def test_admin_reference_search_is_exact_and_requires_permission(self):
         target = DraftExportReview.objects.create(

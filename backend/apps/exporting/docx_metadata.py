@@ -5,6 +5,8 @@ import json
 import zipfile
 from xml.etree import ElementTree as ET
 
+from lxml import etree
+
 from apps.drafting.audit import ai_audit_counts
 
 
@@ -67,32 +69,51 @@ def embed_review_reference(docx_bytes, review_reference):
     return _write_custom_properties(docx_bytes, [(REVIEW_REFERENCE_PROPERTY, str(review_reference), "lpwstr")])
 
 
+def _package_manifest(existing, namespace):
+    """Preserve the default OPC namespace expected by strict DOCX readers."""
+    root = etree.fromstring(existing, parser=etree.XMLParser(resolve_entities=False, no_network=True))
+    if root.nsmap.get(None) == namespace:
+        return root
+    # Older CLARA exports could add a generated prefix (ns0) to this
+    # manifest. Normalize it when the package is rewritten.
+    namespaces = {key: value for key, value in root.nsmap.items() if key and value != namespace}
+    canonical = etree.Element(root.tag, attrib=root.attrib, nsmap={None: namespace, **namespaces})
+    canonical.text = root.text
+    for child in list(root):
+        canonical.append(child)
+    return canonical
+
+
+def _package_xml(root):
+    return etree.tostring(root, encoding="utf-8", xml_declaration=True, standalone=True)
+
+
 def _content_types(existing):
-    root = ET.fromstring(existing)
+    root = _package_manifest(existing, CONTENT_TYPES_NS)
     present = any(child.get("PartName") == f"/{CUSTOM_PATH}" for child in root)
     if not present:
-        ET.SubElement(
+        etree.SubElement(
             root,
             f"{{{CONTENT_TYPES_NS}}}Override",
             {"PartName": f"/{CUSTOM_PATH}", "ContentType": CUSTOM_CONTENT_TYPE},
         )
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    return _package_xml(root)
 
 
 def _root_relationships(existing):
-    root = ET.fromstring(existing)
+    root = _package_manifest(existing, REL_NS)
     present = any(child.get("Type") == CUSTOM_REL_TYPE for child in root)
     if not present:
         used = {child.get("Id") for child in root}
         number = 1
         while f"rIdCustomProperties{number}" in used:
             number += 1
-        ET.SubElement(
+        etree.SubElement(
             root,
             f"{{{REL_NS}}}Relationship",
             {"Id": f"rIdCustomProperties{number}", "Type": CUSTOM_REL_TYPE, "Target": CUSTOM_PATH},
         )
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    return _package_xml(root)
 
 
 def _write_custom_properties(docx_bytes, values):
@@ -131,15 +152,15 @@ def strip_ai_audit_metadata(docx_bytes):
             replacements[CUSTOM_PATH] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
         else:
             replacements[CUSTOM_PATH] = None
-            for path, attribute, value in [
-                ("[Content_Types].xml", "PartName", f"/{CUSTOM_PATH}"),
-                ("_rels/.rels", "Type", CUSTOM_REL_TYPE),
+            for path, namespace, attribute, value in [
+                ("[Content_Types].xml", CONTENT_TYPES_NS, "PartName", f"/{CUSTOM_PATH}"),
+                ("_rels/.rels", REL_NS, "Type", CUSTOM_REL_TYPE),
             ]:
-                manifest = ET.fromstring(incoming.read(path))
+                manifest = _package_manifest(incoming.read(path), namespace)
                 for child in list(manifest):
                     if child.get(attribute) == value:
                         manifest.remove(child)
-                replacements[path] = ET.tostring(manifest, encoding="utf-8", xml_declaration=True)
+                replacements[path] = _package_xml(manifest)
         with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as outgoing:
             for info in incoming.infolist():
                 content = replacements.get(info.filename, incoming.read(info.filename))
