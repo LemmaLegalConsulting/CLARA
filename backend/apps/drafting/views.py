@@ -747,7 +747,9 @@ def export_draft(request, draft_id):
         origin="draft_export",
         scope_key=f"{'reviewed' if request.method == 'POST' else 'draft'}-export:draft:{draft.id}",
     )
-    audit_delivery = save_draft_ai_audit(draft, user=request.user)
+    # The reviewed export shares the clean document only. Detailed AI history
+    # stays in CLARA; the existing marked-draft delivery is unchanged.
+    audit_delivery = None if request.method == "POST" else save_draft_ai_audit(draft, user=request.user)
     return attach_delivery_headers(response, delivery, audit_delivery=audit_delivery)
 
 

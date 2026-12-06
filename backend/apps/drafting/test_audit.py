@@ -2,6 +2,7 @@ import hashlib
 import json
 import zipfile
 from io import BytesIO
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from django.contrib.auth.models import User
@@ -172,6 +173,45 @@ class DraftAIAuditTests(TestCase):
         with zipfile.ZipFile(BytesIO(new_draft.content)) as archive:
             self.assertIn("DO NOT FILE", archive.read("word/document.xml").decode())
         self.assertEqual(DraftExportReview.objects.count(), 1)
+
+    @override_settings(ENABLE_DEMO_MATTERS=True, LEGALSERVER_ALLOW_WRITES=True)
+    def test_reviewed_delivery_uploads_clean_docx_without_case_note(self):
+        matter = self.draft.session.matter
+        matter.source_system = "Demo"
+        matter.save(update_fields=["source_system"])
+        reviewer = User.objects.create_user(username="test-delivery-reviewer")
+        self.client.force_login(reviewer)
+        self.draft.refresh_from_db()
+        url = f"/api/drafts/{self.draft.pk}/export/"
+        payload = {
+            "reviewed": True,
+            "revision": self.draft.revision,
+            "sessionRevision": self.draft.session.revision,
+            "saveToLegalServer": True,
+        }
+        with (
+            patch("apps.drafting.views.save_document", return_value=None) as document,
+            patch("apps.drafting.views.save_draft_ai_audit", return_value=None) as case_note,
+        ):
+            approved = self.client.post(url, payload, content_type="application/json")
+            self.assertEqual(approved.status_code, 200)
+            document.assert_called_once()
+            case_note.assert_not_called()
+            sent = document.call_args.kwargs
+            self.assertEqual(sent["content"], approved.content)
+            self.assertTrue(sent["filename"].endswith("-reviewed.docx"))
+            with zipfile.ZipFile(BytesIO(sent["content"])) as archive:
+                self.assertNotIn(b"DO NOT FILE", archive.read("word/document.xml"))
+                for info in archive.infolist():
+                    self.assertNotIn(b"Legal Drafting Tool AI Audit JSON", archive.read(info))
+            self.assertEqual(len(draft_ai_audit(self.draft)["aiInteractions"]), 1)
+            self.assertTrue(DraftExportReview.objects.filter(draft=self.draft, reviewer=reviewer).exists())
+
+            # Keep existing marked-export case-note behavior intact.
+            marked = self.client.get(url, {"saveToLegalServer": "1"})
+            self.assertEqual(marked.status_code, 200)
+            self.assertEqual(document.call_count, 2)
+            case_note.assert_called_once()
 
     def test_strip_audit_preserves_other_custom_properties(self):
         embedded = render_docx_bytes(self.draft)
