@@ -128,6 +128,7 @@ class DraftExportReview(models.Model):
     """The authenticated reviewer and exact clean Word file they approved."""
 
     draft = models.ForeignKey(DraftDocument, related_name="export_reviews", on_delete=models.CASCADE)
+    reference = models.UUIDField(unique=True, null=True, editable=False)
     reviewer = models.ForeignKey("auth.User", null=True, on_delete=models.SET_NULL)
     draft_revision = models.PositiveIntegerField()
     session_revision = models.PositiveIntegerField()

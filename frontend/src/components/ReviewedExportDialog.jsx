@@ -17,7 +17,7 @@ export function ReviewedExportDialog({ onCancel, onConfirm, saveToLegalServer = 
         aria-describedby="reviewed-export-help"
       >
         <h4 id="reviewed-export-title">Export reviewed copy</h4>
-        <p id="reviewed-export-help">The Word file has no draft mark or AI log. {saveToLegalServer
+        <p id="reviewed-export-help">The Word file keeps a CLARA review ID, not the draft mark or AI log. {saveToLegalServer
           ? "Any AI suggestions and edits are saved in a separate LegalServer case note."
           : "The AI log stays in CLARA."}</p>
         <label className="d-flex gap-2 align-items-start mb-3">

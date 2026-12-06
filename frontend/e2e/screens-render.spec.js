@@ -322,7 +322,7 @@ test("reviewed Word export tells staff when a separate LegalServer audit will be
   const save = page.getByRole("checkbox", { name: "Save a copy to the LegalServer case file" });
   await expect(save).toBeChecked();
   await open.press("Enter");
-  await expect(dialog).toHaveAccessibleDescription(/separate LegalServer case note/);
+  await expect(dialog).toHaveAccessibleDescription(/CLARA review ID.*separate LegalServer case note/);
   const download = dialog.getByRole("button", { name: "Download reviewed Word file" });
   await expect(download).toBeDisabled();
   await dialog.getByRole("checkbox", { name: /I reviewed this version/ }).press("Space");

@@ -1,5 +1,6 @@
 import hashlib
 import re
+from uuid import uuid4
 
 from django.db import transaction
 from django.http import JsonResponse
@@ -43,6 +44,7 @@ from apps.drafting.services import (
     regenerate_draft_block,
     template_for_reference,
 )
+from apps.exporting.docx_metadata import embed_review_reference
 from apps.exporting.services import _workbook_template_path, draft_export_filename, export_document
 from apps.matters.legalserver_delivery import (
     attach_delivery_headers,
@@ -716,8 +718,11 @@ def export_draft(request, draft_id):
                 draft = locked_draft_at_revision(draft.pk, body)
                 draft.session = session
                 response = export_document(draft, reviewed=True)
+                reference = uuid4()
+                response.content = embed_review_reference(response.content, reference)
                 review = DraftExportReview.objects.create(
                     draft=draft,
+                    reference=reference,
                     reviewer=request.user,
                     draft_revision=draft.revision,
                     session_revision=session.revision,

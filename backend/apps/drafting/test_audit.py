@@ -3,22 +3,29 @@ import json
 import zipfile
 from io import BytesIO
 from unittest.mock import patch
+from uuid import uuid4
 from xml.etree import ElementTree as ET
 
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
+from django.urls import reverse
 
 from apps.drafting.audit import draft_ai_audit
 from apps.drafting.components import record_sections
 from apps.drafting.models import DraftDocument, DraftExportReview, DraftingSession, SourceBinding
 from apps.exporting.services import render_docx_bytes
-from apps.exporting.docx_metadata import strip_ai_audit_metadata
+from apps.exporting.docx_metadata import REVIEW_REFERENCE_PROPERTY, embed_review_reference, strip_ai_audit_metadata
 from apps.matters.models import Matter
 from apps.sources.connectors.legalserver import LegalServerError
 from apps.matters.legalserver_notes import ai_audit_case_note
 
 
 CUSTOM_NS = "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
+
+
+def custom_properties(archive):
+    document = ET.fromstring(archive.read("docProps/custom.xml"))
+    return {element.get("name"): next(iter(element)).text for element in document}
 
 
 class DraftAIAuditTests(TestCase):
@@ -147,6 +154,7 @@ class DraftAIAuditTests(TestCase):
             self.assertIn("AI-ASSISTED DRAFT — DO NOT FILE", xml)
             self.assertIn("First AI paragraph.", xml)
             self.assertIn("Legal Drafting Tool AI Audit JSON", archive.read("docProps/custom.xml").decode())
+            self.assertNotIn(REVIEW_REFERENCE_PROPERTY, custom_properties(archive))
         self.assertEqual(self.client.post(url, {**payload, "reviewed": "true"}, content_type="application/json").status_code, 400)
         self.assertEqual(self.client.post(url, {**payload, "revision": payload["revision"] + 1}, content_type="application/json").status_code, 409)
         self.assertEqual(self.client.post(url, {**payload, "sessionRevision": payload["sessionRevision"] + 1}, content_type="application/json").status_code, 409)
@@ -167,6 +175,14 @@ class DraftAIAuditTests(TestCase):
         self.assertEqual(logged.reviewer, reviewer)
         self.assertEqual(logged.draft_revision, self.draft.revision)
         self.assertEqual(logged.content_sha256, hashlib.sha256(approved.content).hexdigest())
+        self.assertEqual(logged.reference.version, 4)
+        with zipfile.ZipFile(BytesIO(approved.content)) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(custom_properties(archive), {REVIEW_REFERENCE_PROPERTY: str(logged.reference)})
+            self.assertIn(b"custom-properties", archive.read("_rels/.rels"))
+            self.assertIn(b"custom-properties+xml", archive.read("[Content_Types].xml"))
+        with self.assertRaises(DraftExportReview.DoesNotExist):
+            DraftExportReview.objects.get(reference=uuid4())
 
         record_sections(self.draft, [{"key": "defense", "body": "Later human edit."}], origin="human")
         self.assertEqual(self.client.post(url, payload, content_type="application/json").status_code, 409)
@@ -227,6 +243,8 @@ class DraftAIAuditTests(TestCase):
             self.assertNotIn("Unrelated human text.", note["body"])
             self.assertNotIn("Explain the notice defect.", note["body"])
             self.assertNotIn("A landlord shall maintain fit premises.", note["body"])
+            review = DraftExportReview.objects.get(draft=self.draft, reviewer=reviewer)
+            self.assertNotIn(str(review.reference), note["body"])
             self.assertFalse(note["upsert"])
             sent = remote.upload_matter_document.call_args.kwargs
             self.assertEqual(remote.upload_matter_document.call_args.args, (matter.raw_payload["matter_uuid"],))
@@ -234,6 +252,8 @@ class DraftAIAuditTests(TestCase):
             self.assertTrue(sent["filename"].endswith("-reviewed.docx"))
             with zipfile.ZipFile(BytesIO(sent["content"])) as archive:
                 xml = archive.read("word/document.xml")
+                self.assertEqual(custom_properties(archive), {REVIEW_REFERENCE_PROPERTY: str(review.reference)})
+                self.assertNotIn(str(review.reference).encode(), xml)
                 self.assertIn(b"Reviewed human override.", xml)
                 self.assertNotIn(b"DO NOT FILE", xml)
                 self.assertNotIn(b"First AI paragraph.", xml)
@@ -271,6 +291,42 @@ class DraftAIAuditTests(TestCase):
             self.assertEqual(marked.status_code, 200)
             remote.create_note.assert_called_once()
             self.assertNotEqual(remote.create_note.call_args.kwargs["external_id"], note["external_id"])
+
+    def test_reference_replaces_old_reference_but_keeps_non_clara_properties(self):
+        original = render_docx_bytes(self.draft)
+        source = BytesIO()
+        with zipfile.ZipFile(BytesIO(original)) as archive, zipfile.ZipFile(source, "w") as updated:
+            for info in archive.infolist():
+                content = archive.read(info)
+                if info.filename == "docProps/custom.xml":
+                    xml = ET.fromstring(content)
+                    version = ET.SubElement(xml, f"{{{CUSTOM_NS}}}property", {"name": "Internal Form Version", "pid": "100"})
+                    ET.SubElement(version, "text").text = "v2"
+                    content = ET.tostring(xml)
+                updated.writestr(info, content)
+        first, second = uuid4(), uuid4()
+        referenced = embed_review_reference(embed_review_reference(source.getvalue(), first), second)
+        with zipfile.ZipFile(BytesIO(referenced)) as archive:
+            self.assertEqual(custom_properties(archive), {"Internal Form Version": "v2", REVIEW_REFERENCE_PROPERTY: str(second)})
+            self.assertNotIn(str(first).encode(), archive.read("docProps/custom.xml"))
+
+    def test_admin_reference_search_is_exact_and_requires_permission(self):
+        target = DraftExportReview.objects.create(
+            draft=self.draft, draft_revision=1, session_revision=1, content_sha256="a" * 64, reference=uuid4(),
+        )
+        other = DraftExportReview.objects.create(
+            draft=self.draft, draft_revision=1, session_revision=1, content_sha256="b" * 64, reference=uuid4(),
+        )
+        changelist = reverse("admin:drafting_draftexportreview_changelist")
+        self.client.force_login(User.objects.create_user(username="ordinary-user"))
+        self.assertEqual(self.client.get(changelist, {"q": str(target.reference)}).status_code, 302)
+        self.client.force_login(User.objects.create_user(username="staff-no-review-permission", is_staff=True))
+        self.assertEqual(self.client.get(changelist, {"q": str(target.reference)}).status_code, 403)
+        self.client.force_login(User.objects.create_user(username="review-admin", is_staff=True, is_superuser=True))
+        response = self.client.get(changelist, {"q": str(target.reference).upper()})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context["cl"].result_list), [target])
+        self.assertNotContains(response, str(other.reference))
 
     def test_strip_audit_preserves_other_custom_properties(self):
         embedded = render_docx_bytes(self.draft)
