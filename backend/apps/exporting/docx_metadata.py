@@ -104,3 +104,37 @@ def embed_ai_audit_metadata(docx_bytes, audit):
         for name, content in replacements.items():
             outgoing.writestr(name, content)
     return output.getvalue()
+
+
+def strip_ai_audit_metadata(docx_bytes):
+    """Remove only CLARA's audit properties, retaining unrelated Office metadata."""
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(docx_bytes)) as incoming:
+        if CUSTOM_PATH not in incoming.namelist():
+            return docx_bytes
+        root = ET.fromstring(incoming.read(CUSTOM_PATH))
+        audit = [child for child in root if (child.get("name") or "").startswith(PROPERTY_PREFIX)]
+        if not audit:
+            return docx_bytes
+        for child in audit:
+            root.remove(child)
+        replacements = {}
+        if len(root):
+            replacements[CUSTOM_PATH] = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        else:
+            replacements[CUSTOM_PATH] = None
+            for path, attribute, value in [
+                ("[Content_Types].xml", "PartName", f"/{CUSTOM_PATH}"),
+                ("_rels/.rels", "Type", CUSTOM_REL_TYPE),
+            ]:
+                manifest = ET.fromstring(incoming.read(path))
+                for child in list(manifest):
+                    if child.get(attribute) == value:
+                        manifest.remove(child)
+                replacements[path] = ET.tostring(manifest, encoding="utf-8", xml_declaration=True)
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as outgoing:
+            for info in incoming.infolist():
+                content = replacements.get(info.filename, incoming.read(info.filename))
+                if content is not None:
+                    outgoing.writestr(info, content)
+    return output.getvalue()

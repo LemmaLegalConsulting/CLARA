@@ -124,7 +124,7 @@ test.describe("drafting from a known template", () => {
       await page.locator(".legalserver-save input[type=checkbox]").uncheck();
       const exportResponse = page.waitForResponse((response) => /\/drafts\/\d+\/export\//.test(new URL(response.url()).pathname));
       const download = page.waitForEvent("download");
-      await page.getByRole("button", { name: "Export to Word" }).click();
+      await page.getByRole("button", { name: "Export draft to Word" }).click();
       const response = await exportResponse;
       expect(response.status()).toBe(200);
       expect(new URL(response.url()).searchParams.get("saveToLegalServer")).toBe("0");
@@ -133,9 +133,27 @@ test.describe("drafting from a known template", () => {
       const text = docxText(await file.path());
       expect(text, "an advocate's edit must reach the export").toContain(marker);
       expect(text).toMatch(/Emergency Motion/i);
+      expect(text).toContain("DO NOT FILE");
       // This demo journey opts out explicitly, so the server must not create a
       // LegalServer delivery record or make a remote write.
       expect(response.headers()["x-legalserver-delivery"]).toBeUndefined();
+    });
+
+    await test.step("a human confirmation exports a clean copy of the saved draft", async () => {
+      await page.getByRole("button", { name: "Export reviewed copy", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Export reviewed copy" });
+      const downloadButton = dialog.getByRole("button", { name: "Download reviewed Word file" });
+      await expect(downloadButton).toBeDisabled();
+      await expect(dialog.getByRole("checkbox")).toBeFocused();
+      await dialog.getByRole("checkbox").press("Space");
+      const download = page.waitForEvent("download");
+      await downloadButton.click();
+      const file = await download;
+      expect(file.suggestedFilename()).toMatch(/-reviewed\.docx$/);
+      const text = docxText(await file.path());
+      expect(text).toContain(marker);
+      expect(text).not.toContain("DO NOT FILE");
+      expect(text).not.toContain("AI drafting events recorded");
     });
 
     guard.assertClean();

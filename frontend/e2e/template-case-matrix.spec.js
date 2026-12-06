@@ -164,7 +164,7 @@ test.describe("template and case combinations", () => {
         await expect(page.locator(".draft-block-header h4", { hasText: combination.expectedBlock }).first()).toBeVisible();
         await expect(page.locator(".draft-editor")).not.toContainText("No facts selected for this section.");
       }
-      const exportButton = page.getByRole("button", { name: combination.exportLabel || "Export to Word" });
+      const exportButton = page.getByRole("button", { name: combination.exportLabel || "Export draft to Word" });
       await expect(exportButton).toBeVisible();
       if (combination.downloadExtension) {
         const downloadPromise = page.waitForEvent("download");

@@ -1,14 +1,17 @@
+import hashlib
 import json
 import zipfile
 from io import BytesIO
 from xml.etree import ElementTree as ET
 
-from django.test import TestCase
+from django.contrib.auth.models import User
+from django.test import TestCase, override_settings
 
 from apps.drafting.audit import draft_ai_audit
 from apps.drafting.components import record_sections
-from apps.drafting.models import DraftDocument, DraftingSession, SourceBinding
+from apps.drafting.models import DraftDocument, DraftExportReview, DraftingSession, SourceBinding
 from apps.exporting.services import render_docx_bytes
+from apps.exporting.docx_metadata import strip_ai_audit_metadata
 from apps.matters.models import Matter
 from apps.matters.legalserver_notes import ai_audit_case_note
 
@@ -118,3 +121,70 @@ class DraftAIAuditTests(TestCase):
         self.assertEqual(properties["Legal Drafting Tool AI Paragraph Count"], "2")
         self.assertIn("custom-properties", content_types)
         self.assertIn("custom-properties", relationships)
+
+
+    @override_settings(ENABLE_DEMO_MATTERS=True, LEGALSERVER_ALLOW_WRITES=False)
+    def test_marked_download_and_confirmed_export_at_exact_revisions(self):
+        self.draft.session.matter.source_system = "Demo"
+        self.draft.session.matter.save(update_fields=["source_system"])
+        reviewer = User.objects.create_user(username="test-reviewer")
+        self.client.force_login(reviewer)
+        self.draft.refresh_from_db()
+        url = f"/api/drafts/{self.draft.pk}/export/"
+        payload = {
+            "reviewed": True,
+            "revision": self.draft.revision,
+            "sessionRevision": self.draft.session.revision,
+            "saveToLegalServer": False,
+        }
+
+        marked = self.client.get(url, {"reviewed": "true", "saveToLegalServer": "0"})
+        self.assertEqual(marked.status_code, 200)
+        with zipfile.ZipFile(BytesIO(marked.content)) as archive:
+            xml = archive.read("word/document.xml").decode()
+            self.assertIn("AI-ASSISTED DRAFT — DO NOT FILE", xml)
+            self.assertIn("First AI paragraph.", xml)
+            self.assertIn("Legal Drafting Tool AI Audit JSON", archive.read("docProps/custom.xml").decode())
+        self.assertEqual(self.client.post(url, {**payload, "reviewed": "true"}, content_type="application/json").status_code, 400)
+        self.assertEqual(self.client.post(url, {**payload, "revision": payload["revision"] + 1}, content_type="application/json").status_code, 409)
+        self.assertEqual(self.client.post(url, {**payload, "sessionRevision": payload["sessionRevision"] + 1}, content_type="application/json").status_code, 409)
+        self.assertFalse(DraftExportReview.objects.exists())
+
+        approved = self.client.post(url, payload, content_type="application/json")
+        self.assertEqual(approved.status_code, 200)
+        self.assertIn("-reviewed.docx", approved["Content-Disposition"])
+        self.assertEqual(approved["Cache-Control"], "private, no-store")
+        with zipfile.ZipFile(BytesIO(approved.content)) as archive:
+            xml = archive.read("word/document.xml").decode()
+            self.assertIn("First AI paragraph.", xml)
+            self.assertNotIn("DO NOT FILE", xml)
+            for info in archive.infolist():
+                self.assertNotIn(b"Legal Drafting Tool AI Audit JSON", archive.read(info))
+        self.assertEqual(len(draft_ai_audit(self.draft)["aiInteractions"]), 1)
+        logged = DraftExportReview.objects.get()
+        self.assertEqual(logged.reviewer, reviewer)
+        self.assertEqual(logged.draft_revision, self.draft.revision)
+        self.assertEqual(logged.content_sha256, hashlib.sha256(approved.content).hexdigest())
+
+        record_sections(self.draft, [{"key": "defense", "body": "Later human edit."}], origin="human")
+        self.assertEqual(self.client.post(url, payload, content_type="application/json").status_code, 409)
+        new_draft = self.client.get(url, {"saveToLegalServer": "0"})
+        with zipfile.ZipFile(BytesIO(new_draft.content)) as archive:
+            self.assertIn("DO NOT FILE", archive.read("word/document.xml").decode())
+        self.assertEqual(DraftExportReview.objects.count(), 1)
+
+    def test_strip_audit_preserves_other_custom_properties(self):
+        embedded = render_docx_bytes(self.draft)
+        output = BytesIO()
+        with zipfile.ZipFile(BytesIO(embedded)) as source, zipfile.ZipFile(output, "w") as updated:
+            for info in source.infolist():
+                content = source.read(info)
+                if info.filename == "docProps/custom.xml":
+                    xml = ET.fromstring(content)
+                    ET.SubElement(xml, f"{{{CUSTOM_NS}}}property", {"name": "Internal Form Version", "pid": "100"})
+                    content = ET.tostring(xml)
+                updated.writestr(info, content)
+        with zipfile.ZipFile(BytesIO(strip_ai_audit_metadata(output.getvalue()))) as archive:
+            xml = archive.read("docProps/custom.xml").decode()
+            self.assertIn("Internal Form Version", xml)
+            self.assertNotIn("Legal Drafting Tool AI ", xml)
