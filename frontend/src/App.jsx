@@ -36,6 +36,7 @@ import { AuthorProfile } from "./components/AuthorProfile.jsx";
 import { ChangePassword } from "./components/ChangePassword.jsx";
 import { CaseChat } from "./components/CaseChat.jsx";
 import { CasePreviewModal } from "./components/CasePreviewModal.jsx";
+import { ReviewedExportDialog } from "./components/ReviewedExportDialog.jsx";
 import { DraftEditor } from "./editor/DraftEditor.jsx";
 import { CaseSelector } from "./components/CaseSelector.jsx";
 import { DraftSupportReview } from "./components/DraftSupportReview.jsx";
@@ -50,7 +51,7 @@ import { factRecommendationState } from "./components/factReviewState.js";
 import { mergeFactIds } from "./components/factReviewState.js";
 import { LawReview } from "./components/LawReview.jsx";
 import LegalServerSaveToggle from "./components/LegalServerSaveToggle.jsx";
-import { deliveryFromHeaders, saveDefault } from "./components/legalServerSave.js";
+import { deliveryFromHeaders, saveAvailability, saveDefault } from "./components/legalServerSave.js";
 import { saveResponseAsFile } from "./components/downloadFile.js";
 import { PackagePanel } from "./components/PackagePanel.jsx";
 import { ResearchPanel } from "./components/ResearchPanel.jsx";
@@ -186,6 +187,7 @@ export function App() {
   const [stressTestBusy, setStressTestBusy] = useState(false);
   const [triageAssessment, setTriageAssessment] = useState(null);
   const [triageDelivery, setTriageDelivery] = useState(null);
+  const [reviewedExport, setReviewedExport] = useState(null);
   const [saveDraftToLegalServer, setSaveDraftToLegalServer] = useState(true);
   const [draftDelivery, setDraftDelivery] = useState(null);
   const [exportBusy, setExportBusy] = useState(false);
@@ -892,13 +894,17 @@ export function App() {
     }
   }
 
-  async function exportDraftDocument(draftDocument) {
+  const saveReviewedToLegalServer = saveDraftToLegalServer && saveAvailability({ bootstrapSave: boot?.legalserverSave }).available;
+
+  async function exportDraftDocument(draftDocument, review = null) {
     if (!draftDocument) return;
     setExportBusy(true);
     setError("");
     setDraftDelivery(null);
     try {
-      const response = await api.exportDraft(draftDocument.id, { saveToLegalServer: saveDraftToLegalServer });
+      const response = review
+        ? await api.exportReviewedDraft(draftDocument.id, { ...review, saveToLegalServer: saveReviewedToLegalServer })
+        : await api.exportDraft(draftDocument.id, { saveToLegalServer: saveDraftToLegalServer });
       await saveResponseAsFile(response, `draft-${draftDocument.id}.${draftDocument.exportFormat || "docx"}`);
       setDraftDelivery(deliveryFromHeaders(response));
     } catch (err) {
@@ -1800,8 +1806,20 @@ export function App() {
                     disabled={exportBusy}
                     onClick={() => exportDraftDocument(draft)}
                   >
-                    {exportBusy ? <Loader2 className="spin" size={16} /> : <Download size={16} />} {draft.exportFormat === "xlsx" ? "Export workbook" : "Export to Word"} · no AI
+                    {exportBusy ? <Loader2 className="spin" size={16} /> : <Download size={16} />} {draft.exportFormat === "xlsx" ? "Export workbook" : "Export draft to Word"} · no AI
                   </button>
+                  {(draft.exportFormat || "docx") === "docx" && (
+                    <button
+                      className="btn btn-light"
+                      type="button"
+                      disabled={exportBusy || documentSave.saving || sessionSave.saving || Boolean(workspace.conflict || sessionSave.conflict)
+                        || workspace.unsavedDraftIds.includes(draft.id) || sessionDirty
+                        || !sessionInMemory}
+                      onClick={() => setReviewedExport({ draft, revision: draft.revision, sessionRevision: session.revision })}
+                    >
+                      Export reviewed copy · no AI
+                    </button>
+                  )}
                   <button
                     className={`btn btn-primary${draftDirtySinceValidation ? " suggested-next-step" : ""}`}
                     disabled={busy}
@@ -1813,6 +1831,17 @@ export function App() {
                 </div>
               )}
             </div>
+            {reviewedExport && reviewedExport.draft.id === draft?.id && (
+              <ReviewedExportDialog
+                saveToLegalServer={saveReviewedToLegalServer}
+                onCancel={() => setReviewedExport(null)}
+                onConfirm={() => {
+                  const { draft: reviewedDraft, revision, sessionRevision } = reviewedExport;
+                  setReviewedExport(null);
+                  exportDraftDocument(reviewedDraft, { revision, sessionRevision });
+                }}
+              />
+            )}
             <RevisionPlanModal
               plan={revisionPlan}
               busy={revisionBusy}

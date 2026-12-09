@@ -87,7 +87,7 @@ test("creates and updates an audit note, then files a generated document with it
 
   const exportResponsePromise = page.waitForResponse((response) => /\/api\/drafts\/\d+\/export\//.test(response.url()));
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export to Word · no AI", exact: true }).click();
+  await page.getByRole("button", { name: "Export draft to Word · no AI", exact: true }).click();
   const [exportResponse, download] = await Promise.all([exportResponsePromise, downloadPromise]);
   expect(exportResponse.headers()["x-legalserver-delivery"]).toBe("saved");
   expect(exportResponse.headers()["x-legalserver-ai-audit"]).toBe("saved");

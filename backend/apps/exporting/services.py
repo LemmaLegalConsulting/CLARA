@@ -10,8 +10,10 @@ from django.utils.text import slugify
 from docx import Document
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docxcompose.composer import Composer
+from lxml import etree
 from docxtpl import DocxTemplate
 
 from apps.templates_app.word_templates import (
@@ -545,7 +547,46 @@ def _full_template_docx(draft, template_path):
     return output.getvalue()
 
 
-def render_docx(draft):
+def _mark_review_copy(content, *, ai_revisions):
+    """Add a visible, screen-readable first-page marker without touching headers."""
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(content)) as incoming, zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as outgoing:
+        for info in incoming.infolist():
+            data = incoming.read(info)
+            if info.filename == "word/document.xml":
+                document = etree.fromstring(data)
+                body = document.find(qn("w:body"))
+                marker = OxmlElement("w:p")
+                props = OxmlElement("w:pPr")
+                keep = OxmlElement("w:keepNext")
+                props.append(keep)
+                marker.append(props)
+                run = OxmlElement("w:r")
+                style = OxmlElement("w:rPr")
+                style.append(OxmlElement("w:b"))
+                font = OxmlElement("w:sz")
+                font.set(qn("w:val"), "24")
+                style.append(font)
+                run.append(style)
+                label = OxmlElement("w:t")
+                label.text = "AI-ASSISTED DRAFT — DO NOT FILE" if ai_revisions else "DRAFT — DO NOT FILE"
+                run.append(label)
+                marker.append(run)
+                body.insert(0, marker)
+                if ai_revisions:
+                    detail = OxmlElement("w:p")
+                    detail_run = OxmlElement("w:r")
+                    detail_text = OxmlElement("w:t")
+                    detail_text.text = f"AI drafting events recorded: {ai_revisions}. Audit details are in CLARA and this file’s properties."
+                    detail_run.append(detail_text)
+                    detail.append(detail_run)
+                    body.insert(1, detail)
+                data = etree.tostring(document, encoding="UTF-8", xml_declaration=True, standalone=True)
+            outgoing.writestr(info, data)
+    return output.getvalue()
+
+
+def render_docx(draft, *, reviewed=None):
     """Render the draft's Word document. Returns ``(bytes, reports)``.
 
     ``reports`` carries what export did that a reader should hear about -- for
@@ -582,13 +623,18 @@ def render_docx(draft):
         content = output.getvalue()
 
     from apps.drafting.audit import draft_ai_audit
-    from apps.exporting.docx_metadata import embed_ai_audit_metadata
+    from apps.exporting.docx_metadata import embed_ai_audit_metadata, strip_ai_audit_metadata
     from apps.exporting.table_of_authorities import apply_table_of_authorities
 
     content, authorities = apply_table_of_authorities(content)
     if authorities is not None:
         reports["tableOfAuthorities"] = authorities
-    return embed_ai_audit_metadata(content, draft_ai_audit(draft)), reports
+    if reviewed is True:
+        return strip_ai_audit_metadata(content), reports
+    audit = draft_ai_audit(draft)
+    if reviewed is False:
+        content = _mark_review_copy(content, ai_revisions=len(audit["aiInteractions"]))
+    return embed_ai_audit_metadata(content, audit), reports
 
 
 def render_docx_bytes(draft):
@@ -612,12 +658,15 @@ def draft_export_filename(draft, extension="docx"):
     return f"{stem}-{identity}.{extension}"
 
 
-def export_docx(draft):
+def export_docx(draft, *, reviewed=False):
     response = HttpResponse(
-        render_docx_bytes(draft),
+        render_docx(draft, reviewed=reviewed)[0],
         content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
-    response["Content-Disposition"] = f'attachment; filename="{draft_export_filename(draft)}"'
+    filename = draft_export_filename(draft)
+    if reviewed is True:
+        filename = filename.removesuffix(".docx") + "-reviewed.docx"
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
 
 
@@ -632,11 +681,11 @@ def _workbook_template_path(draft):
     return path if path.is_file() else None
 
 
-def export_document(draft):
+def export_document(draft, *, reviewed=False):
     """Export a draft in the maintained template's native Office format."""
     workbook_path = _workbook_template_path(draft)
     if not workbook_path:
-        return export_docx(draft)
+        return export_docx(draft, reviewed=reviewed)
     with tempfile.TemporaryDirectory() as temp_dir:
         filename = draft_export_filename(draft, "xlsx")
         output_path = Path(temp_dir) / filename

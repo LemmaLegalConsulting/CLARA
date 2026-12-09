@@ -255,6 +255,10 @@ export const api = {
   exportDraftUrl: (draftId, { saveToLegalServer = true } = {}) =>
     `${API_BASE}/drafts/${draftId}/export/${saveToLegalServer ? "" : "?saveToLegalServer=0"}`,
   exportDraft: (draftId, options = {}) => request(api.exportDraftUrl(draftId, options).replace(API_BASE, "")),
+  exportReviewedDraft: (draftId, { revision, sessionRevision, saveToLegalServer }) =>
+    request(`/drafts/${draftId}/export/`, {
+      method: "POST", body: JSON.stringify({ reviewed: true, revision, sessionRevision, saveToLegalServer }),
+    }),
 
   adviceLetterSections: ({ region = "", letterType = "brief_advice", reviewedOnly = false } = {}) =>
     request(`/advice-letters/sections/?${new URLSearchParams({ region, letterType, reviewedOnly: reviewedOnly ? "1" : "" })}`),

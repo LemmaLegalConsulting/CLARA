@@ -296,6 +296,49 @@ test("a link this version cannot open says so rather than opening something else
   await expect(page).toHaveURL(/\/drafting\/26-0001\/sessions\/184\/drafts\/391\/export$/);
 });
 
+test("reviewed Word export tells staff when a separate LegalServer audit will be saved", async ({ page }, testInfo) => {
+  const submitted = [];
+  await page.route("**/api/bootstrap/", (route) => route.fulfill({
+    json: { ...RESPONSES["/bootstrap/"], legalserverSave: { configured: true, defaults: { documents: true } } },
+  }));
+  await page.route("**/api/drafts/391/export/", (route) => {
+    submitted.push(route.request().postDataJSON());
+    return route.fulfill({
+      body: "Synthetic Word response",
+      headers: {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "Content-Disposition": 'attachment; filename="answer-reviewed.docx"',
+        "X-LegalServer-Delivery": "saved",
+        "X-LegalServer-Delivery-Message": "Saved the document to LegalServer.",
+        "X-LegalServer-AI-Audit": "failed",
+        "X-LegalServer-AI-Audit-Message": "Could not save the AI audit case note to LegalServer.",
+      },
+    });
+  });
+  const errors = watchForErrors(page);
+  await page.goto("/drafting/26-0001/sessions/184/drafts/391");
+  const open = page.getByRole("button", { name: "Export reviewed copy · no AI", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Export reviewed copy" });
+  const save = page.getByRole("checkbox", { name: "Save a copy to the LegalServer case file" });
+  await expect(save).toBeChecked();
+  await open.press("Enter");
+  await expect(dialog).toHaveAccessibleDescription(/CLARA review ID.*separate LegalServer case note/);
+  const download = dialog.getByRole("button", { name: "Download reviewed Word file" });
+  await expect(download).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: /I reviewed this version/ }).press("Space");
+  await testInfo.attach("reviewed-export-legalserver-audit", { body: await page.screenshot(), contentType: "image/png" });
+  const downloadEvent = page.waitForEvent("download");
+  await download.press("Enter");
+  expect((await downloadEvent).suggestedFilename()).toBe("answer-reviewed.docx");
+  await expect(page.getByRole("status").filter({ hasText: /Could not save the AI audit case note/ })).toBeVisible();
+  expect(submitted).toEqual([{ reviewed: true, revision: 3, sessionRevision: 2, saveToLegalServer: true }]);
+
+  await save.uncheck();
+  await open.press("Enter");
+  await expect(dialog).toHaveAccessibleDescription(/AI log stays in CLARA/);
+  expect(errors).toEqual([]);
+});
+
 // Opening saved work is reading it. Any write while following links is a bug.
 function watchForWrites(page) {
   const writes = [];
