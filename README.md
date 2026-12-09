@@ -37,7 +37,7 @@ With **AI answer** on, the model gets the matching excerpts and their citations.
 
 For help proving rental value, open Peter M. Iskin's *Ohio Eviction and Landlord-Tenant Law*, edited and published by The Legal Aid Society of Cleveland. When your office adds its authorized copy, you can search by topic and open the relevant page. In the sixth edition, PDF page 460 discusses what a tenant can say about rental value. Follow the citations there to read the decisions behind that advice. [See the table of contents or order the sixth edition from Cleveland Legal Aid](https://lasclev.org/landlordtenantbook/)
 
-To find the orders yourself, open **Search the corpus**. Search the text without AI, narrow by court or county, and open the original decision. Web search is available when you review a draft in the **Argument Gym**. If the brief cites an ordinance the library lacks, for example, the Gym can look for it online and show the result as a lead to verify. [How to choose sources and follow up on the web](docs/LOCAL_RESEARCH.md)
+To find the orders yourself, open **Search the corpus**. Search the text without AI, narrow by court or county, and open the original decision. If your office enables public web search, you can separately look up a general topic or statute or rule citation. The Argument Gym can also look up supported citations after reviewing a brief. Open the original public source to verify it. [How to choose sources and follow up on the web](docs/LOCAL_RESEARCH.md)
 
 ## Work from the case file
 
@@ -97,7 +97,7 @@ Each legal aid program decides whether to connect CLARA to an AI service, which 
 
 The Legal Aid Society of Cleveland is prototyping CLARA in a secure, enterprise Microsoft Azure environment. The Society does not allow the provider to use what staff send to the model, or what the model writes back, to train its underlying AI models. If your program runs its own copy, your provider's data terms apply. [Microsoft's data privacy terms for models sold by Azure](https://learn.microsoft.com/en-us/azure/foundry/responsible-ai/openai/data-privacy)
 
-Your program can also turn off web search. When the Argument Gym searches the web on Azure, it sends a legal question to Bing, outside the Azure model service. The Gym screens the question for identifying details and shows you exactly what it sent. You can turn that check off for an individual brief.
+Your program can also turn off web search. When the Argument Gym searches the web on Azure, it sends a legal question to Bing, outside the Azure model service. The Gym builds its question from a recognized public citation and shows you exactly what it sent. You can turn that check off for an individual brief.
 
 ## Use CLARA in another state or practice area
 

@@ -105,6 +105,7 @@ urlpatterns = [
     path("api/user-resources/", source_views.user_resources, name="api_user_resources"),
     path("api/research/", source_views.research, name="api_research"),
     path("api/research/search/", research_search_views.research_search, name="api_research_search"),
+    path("api/research/web/", research_search_views.research_web, name="api_research_web"),
     path("api/research/search/status/", research_search_views.research_search_status, name="api_research_search_status"),
     path("api/templates/", template_views.templates, name="api_templates"),
     path("api/templates/from-example/", template_views.template_from_example, name="api_template_from_example"),

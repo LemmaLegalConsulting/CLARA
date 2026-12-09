@@ -980,3 +980,40 @@ for (const extension of ["docx", "pdf"]) {
     await expect(page.getByText("The original file is unavailable. Upload it again and run the gym.")).toBeVisible();
   });
 }
+
+test("Research web search is explicit and sends only a selected topic", async ({ page }, testInfo) => {
+  const sent = [];
+  const source = "https://codes.ohio.gov/ohio-revised-code/section-5321.16";
+  await page.route("**/api/research/web/", (route) => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({ json: { available: true, maxCitationLength: 80, topics: [{ id: "security-deposits", label: "Ohio security deposits" }] } });
+    }
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: { sources: [{ url: source, title: "Ohio security deposit law", trustLabel: "Official government website" }] } });
+  });
+  const errors = watchForErrors(page);
+  await page.goto("/research/search");
+  const toggle = page.getByText("Search the public web", { exact: true });
+  await expect(toggle).toBeVisible();
+  const query = page.getByRole("combobox", { name: "Public legal topic" });
+  await expect(query).not.toBeVisible();
+  expect(sent).toEqual([]);
+  await toggle.press("Enter");
+  await expect(query).toHaveValue("");
+  await expect(query).toHaveAccessibleDescription(/case details stay in clara/i);
+  await query.selectOption("security-deposits");
+  await page.getByRole("button", { name: "Find public sources" }).press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: /Open the originals to verify/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ohio security deposit law" })).toHaveAttribute("href", source);
+  expect(sent).toEqual([{ query: "security-deposits" }]);
+  expect(errors).toEqual([]);
+  await testInfo.attach("research-web-synthetic", { body: await page.screenshot(), contentType: "image/png" });
+});
+
+test("Research web search is hidden when the installation has not enabled it", async ({ page }) => {
+  const status = page.waitForResponse("**/api/research/web/");
+  await page.goto("/research/search");
+  await status;
+  await expect(page.getByRole("textbox", { name: /Search the corpus/ })).toBeVisible();
+  await expect(page.getByText("Search the public web", { exact: true })).toHaveCount(0);
+});
