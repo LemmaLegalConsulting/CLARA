@@ -341,6 +341,8 @@ finding resting only on rank 3 or 4 is a lead to check. Web search is off unless
 outside the Azure data boundary, so only de-identified legal questions are ever
 sent, and the gym shows exactly which questions left.
 
+The Research topic picker reads its labels and fixed public questions from `web-research/public-topics.yaml`. The citation lookup in Research and Argument Gym uses the same file-backed authority prompt.
+
 ## Drafting and language checks
 
 `drafting-rules/checks/` holds the machine-readable checks:

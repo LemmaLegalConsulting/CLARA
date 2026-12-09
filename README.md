@@ -79,7 +79,7 @@ The Argument Gym reports a court formatting error only if your office has checke
 
 Suppose a colleague hands you an answer and asks you to review the rent-payment paragraph. Open that section's history to see what the model wrote and compare it with the current wording. CLARA keeps the earlier AI version when an attorney edits the section. Each AI version lists its sources and any saved instructions for revising the passage.
 
-When you export a saved draft to Word, CLARA saves the AI writing history in the file's custom document properties. Someone who receives the DOCX can inspect the original AI wording even if it no longer appears on the page. If your office saves the draft to LegalServer, CLARA also writes an AI usage note for drafts with recorded AI text. An attorney still needs to read and approve the draft. [What CLARA records in Word and LegalServer](docs/DEVELOPER_GUIDE.md#saving-work-back-to-legalserver)
+**Export draft to Word** marks the file “DO NOT FILE” and includes the AI drafting history in its document properties. After checking the saved facts and citations, choose **Review and export…** to save any edits and download a Word file with a review ID. CLARA keeps the drafting history internally. If you also save the reviewed document to LegalServer, CLARA sends the reviewed file and a separate audit note. [What CLARA records in Word and LegalServer](docs/DEVELOPER_GUIDE.md#saving-work-back-to-legalserver)
 
 ## Test a brief in the Argument Gym
 

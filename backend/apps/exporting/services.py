@@ -502,6 +502,10 @@ def _composed_docx(draft):
     template = _draft_template(draft)
     block_by_key = {block.key: block for block in template.blocks.all()}
     sections = draft.sections or []
+    # Older drafts predate the per-section templateBody snapshot.
+    historic_edits = set(draft.components.filter(
+        versions__origin="human", removed_at__isnull=True,
+    ).values_list("stable_key", flat=True)) if any("templateBody" not in item for item in sections) else set()
     output = io.BytesIO()
     with tempfile.TemporaryDirectory() as tmpdir:
         section_paths = []
@@ -515,8 +519,17 @@ def _composed_docx(draft):
                 selected_block_template_path = block_template_path(template, block)
             if selected_block_template_path:
                 context = _docx_render_context(draft, section)
-                _render_docx_template(selected_block_template_path, context, section_path)
-                _remove_editorial_caption_label(section_path, block, context)
+                original = section.get("templateBody")
+                edited = section["key"] in historic_edits if original is None else section.get("body", "") != original
+                # Older caption and signature snippets read only case/profile
+                # fields. They cannot represent an edited (or cleared) section.
+                if edited and not {"section", "blocks"}.intersection(
+                    DocxTemplate(selected_block_template_path).get_undeclared_template_variables(jinja_env=template_environment())
+                ):
+                    _write_text_section_doc({**section, "label": ""}, section_path)
+                else:
+                    _render_docx_template(selected_block_template_path, context, section_path)
+                    _remove_editorial_caption_label(section_path, block, context)
             else:
                 _write_text_section_doc(section, section_path)
             section_paths.append(section_path)

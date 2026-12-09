@@ -317,13 +317,13 @@ test("reviewed Word export tells staff when a separate LegalServer audit will be
   });
   const errors = watchForErrors(page);
   await page.goto("/drafting/26-0001/sessions/184/drafts/391");
-  const open = page.getByRole("button", { name: "Export reviewed copy · no AI", exact: true });
+  const open = page.getByRole("button", { name: "Review and export…", exact: true });
   const dialog = page.getByRole("dialog", { name: "Export reviewed copy" });
   const save = page.getByRole("checkbox", { name: "Save a copy to the LegalServer case file" });
   await expect(save).toBeChecked();
   await open.press("Enter");
-  await expect(dialog).toHaveAccessibleDescription(/CLARA review ID.*separate LegalServer case note/);
-  const download = dialog.getByRole("button", { name: "Download reviewed Word file" });
+  await expect(dialog).toHaveAccessibleDescription(/review ID.*separate LegalServer case note/);
+  const download = dialog.getByRole("button", { name: "Download Word file" });
   await expect(download).toBeDisabled();
   await dialog.getByRole("checkbox", { name: /I reviewed this version/ }).press("Space");
   await testInfo.attach("reviewed-export-legalserver-audit", { body: await page.screenshot(), contentType: "image/png" });
@@ -337,6 +337,40 @@ test("reviewed Word export tells staff when a separate LegalServer audit will be
   await open.press("Enter");
   await expect(dialog).toHaveAccessibleDescription(/AI log stays in CLARA/);
   expect(errors).toEqual([]);
+});
+
+test("review saves edits only on confirmation and retries a failed save before downloading", async ({ page }) => {
+  const calls = [];
+  await page.route("**/api/drafts/391/", (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const update = route.request().postDataJSON();
+    calls.push(["save", update.revision]);
+    if (calls.length === 1) return route.fulfill({ status: 400, json: { error: "Could not save." } });
+    return route.fulfill({ json: { draft: { ...SAVED_DRAFT, ...update, revision: 4 } } });
+  });
+  await page.route("**/api/drafts/391/export/", (route) => {
+    calls.push(["export", route.request().postDataJSON().revision]);
+    return route.fulfill({ body: "Synthetic Word response" });
+  });
+  await page.goto("/drafting/26-0001/sessions/184/drafts/391");
+  await typeIntoDocument(page, " Revised for review.");
+  const open = page.getByRole("button", { name: "Review and export…" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Export reviewed copy" });
+  const confirm = dialog.getByRole("button", { name: "Save and download Word file" });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(calls).toEqual([]);
+  await open.click();
+  await dialog.getByRole("checkbox").check();
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(calls).toEqual([["save", 3]]);
+  const download = page.waitForEvent("download");
+  await confirm.click();
+  await download;
+  await expect(dialog).toHaveCount(0);
+  expect(calls).toEqual([["save", 3], ["save", 3], ["export", 4]]);
 });
 
 // Opening saved work is reading it. Any write while following links is a bug.
@@ -1044,10 +1078,14 @@ test("Research web search is explicit and sends only a selected topic", async ({
   await toggle.press("Enter");
   await expect(query).toHaveValue("");
   await expect(query).toHaveAccessibleDescription(/case details stay in clara/i);
+  await query.selectOption("citation");
+  await expect(page.getByRole("textbox", { name: "Public citation" })).toHaveAccessibleDescription(/R.C. 5321.04/);
   await query.selectOption("security-deposits");
-  await page.getByRole("button", { name: "Find public sources" }).press("Enter");
+  await page.getByRole("button", { name: "Find public sources with AI" }).press("Enter");
   await expect(page.getByRole("status").filter({ hasText: /Open the originals to verify/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "Ohio security deposit law" })).toHaveAttribute("href", source);
+  await query.selectOption("citation");
+  await expect(page.getByRole("link", { name: "Ohio security deposit law" })).toHaveCount(0);
   expect(sent).toEqual([{ query: "security-deposits" }]);
   expect(errors).toEqual([]);
   await testInfo.attach("research-web-synthetic", { body: await page.screenshot(), contentType: "image/png" });

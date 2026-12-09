@@ -34,6 +34,7 @@ import yaml
 from django.conf import settings
 
 from apps.ai.openai_client import OpenAIBackendError, OpenAICompatibleClient
+from apps.ai.prompt_catalog import render_prompt
 from apps.core.content_library import content_path
 
 
@@ -232,6 +233,10 @@ def tier_for_url(url):
         if not tier.catch_all and tier.hosts(host):
             return tier
     return policy.catch_all or UNLISTED_TIER
+
+
+def public_authority_question(authority):
+    return render_prompt("web_search.public_authority", allow_database_override=False, authority=authority).user.strip()
 
 
 def web_search_enabled():

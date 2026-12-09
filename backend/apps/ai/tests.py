@@ -162,6 +162,8 @@ class PromptCatalogTests(TestCase):
                 "research.answer",
                 "research.rerank",
                 "research.treatise_relevance",
+                "research.public_web",
+                "web_search.public_authority",
                 "argument_gym.argument_map",
                 "argument_gym.assessment",
                 "argument_gym.benchmark",

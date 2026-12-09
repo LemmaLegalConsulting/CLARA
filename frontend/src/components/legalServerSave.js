@@ -51,9 +51,7 @@ export function deliveryFromHeaders(response) {
     headers.get("X-LegalServer-Delivery-Message") || "",
     headers.get("X-LegalServer-AI-Audit-Message") || "",
   ].filter(Boolean);
-  const combinedStatus = status === "failed" || auditStatus === "failed"
-    ? "failed"
-    : (status === "saved" && auditStatus === "skipped" ? "skipped" : status);
+  const combinedStatus = auditStatus === "failed" ? "failed" : status;
   const delivery = { status: combinedStatus, message: messages.join(" ") };
   if (auditStatus) delivery.auditStatus = auditStatus;
   return delivery;

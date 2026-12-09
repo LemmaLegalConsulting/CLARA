@@ -348,9 +348,11 @@ test('AGY finding: failed follow-up does not reannounce earlier success', async 
   await question.fill('Synthetic second question fails');
   await question.press('Tab'); await page.keyboard.press('Enter');
   await expect(status(page, 'Searching sources…')).toBeVisible();
+  await expect(question).not.toBeEditable();
   await screenshot(page, 'followup-pending');
   s.answerGate.release();
   await expect(page.getByRole('alert')).toContainText('Synthetic send failed. Try again.');
+  await expect(question).toBeEditable();
   await screenshot(page, 'followup-failed');
   const observed = await page.evaluate(() => {
     window.followupObserver.disconnect();

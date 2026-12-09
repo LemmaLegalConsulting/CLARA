@@ -145,6 +145,8 @@ test("New chat clears the last AI status and preserves the archived answer", asy
   const thread = { id: 17, preview: question, active: false };
   const messages = [];
   let rejectArchive = true;
+  let finishArchive;
+  const archiveGate = new Promise((resolve) => { finishArchive = resolve; });
   let archived = false;
   await page.route("**/api/research/**", async (route) => {
     const request = route.request();
@@ -159,6 +161,7 @@ test("New chat clears the last AI status and preserves the archived answer", asy
     const payload = request.postDataJSON();
     if (payload.action === "new_thread") {
       if (rejectArchive) return route.fulfill({ status: 503, json: { error: "Synthetic archive unavailable" } });
+      await archiveGate;
       archived = true;
       return route.fulfill({ json: { threads: [thread] } });
     }
@@ -179,6 +182,9 @@ test("New chat clears the last AI status and preserves the archived answer", asy
   await expect(page.getByText(answer, { exact: true })).toBeVisible();
   rejectArchive = false;
   await page.getByRole("button", { name: "New chat" }).click();
+  await expect(page.getByLabel("Research question")).not.toBeEditable();
+  finishArchive();
+  await expect(page.getByLabel("Research question")).toBeEditable();
   await expect(page.getByRole("option", { name: question })).toHaveCount(1);
   await expect(status).toHaveCount(0);
   await expect(page.getByText(answer, { exact: true })).toHaveCount(0);

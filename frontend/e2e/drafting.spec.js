@@ -140,9 +140,9 @@ test.describe("drafting from a known template", () => {
     });
 
     await test.step("a human confirmation exports a clean copy of the saved draft", async () => {
-      await page.getByRole("button", { name: "Export reviewed copy · no AI", exact: true }).click();
+      await page.getByRole("button", { name: "Review and export…", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Export reviewed copy" });
-      const downloadButton = dialog.getByRole("button", { name: "Download reviewed Word file" });
+      const downloadButton = dialog.getByRole("button", { name: "Download Word file" });
       await expect(downloadButton).toBeDisabled();
       await expect(dialog.getByRole("checkbox")).toBeFocused();
       await dialog.getByRole("checkbox").press("Space");

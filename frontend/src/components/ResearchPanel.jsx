@@ -433,8 +433,8 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
         </button>
       </div>
       {view === "search" && <>
-        <ResearchWebSearch />
         <ResearchSearch matter={matter} onOpenSource={openSource} />
+        <ResearchWebSearch />
       </>}
       {view === "browse" && <LibraryBrowser onOpenSource={openSource} />}
       {view === "ask" && (
@@ -593,7 +593,7 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
             <span>Research question</span>
             <textarea ref={questionInput} className="form-control"
               value={query}
-              readOnly={readOnly || !ready}
+              readOnly={readOnly || !ready || busy}
               onChange={(event) => setDraft({ threadId: currentThreadId, text: event.target.value })}
             />
           </label>

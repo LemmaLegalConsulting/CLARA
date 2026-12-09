@@ -536,7 +536,7 @@ unscoped name match, posted from a different case, was observed to match a
 document on the first case and reattach it to the second, moving one client's
 document onto another client's file.
 
-When a draft with recorded AI component versions is filed, the app also creates
+When a marked draft with recorded AI component versions is filed, the app also creates
 an **AI usage audit** case note. Refiling the same draft updates that note by its
 stable `ai-audit:draft:<id>` external id. The note lists each model-written
 component version (including versions later superseded by an attorney edit),
@@ -545,13 +545,10 @@ recorded, and its typed source bindings. The document upload remains available
 if this second write fails, and the export response reports the note failure
 separately.
 
-Every DOCX exported from a saved draft carries the same structured record in
+A marked Word draft carries the same structured record in
 the `Legal Drafting Tool AI Audit JSON` OOXML custom property. Companion custom
 properties expose the schema version and interaction, paragraph, and source
-counts. An empty versioned payload means no AI component version was recorded;
-the absence of the property means the document did not pass through this export
-pipeline. Custom properties preserve the full provenance record without adding
-audit text to the document's visible or filed prose.
+counts. The first page carries a “DO NOT FILE” warning. After an advocate confirms the saved revisions, the reviewed Word export carries a CLARA Review ID. Authorized administrators can use it to find the review record and the hash of the downloaded file. The reviewed copy omits the draft warning and AI audit properties. When LegalServer delivery is selected, the reviewed file and its audit case note are sent separately.
 
 Starting a new chat thread starts a new note.
 

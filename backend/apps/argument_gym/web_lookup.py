@@ -27,6 +27,7 @@ from apps.ai.web_search import (
     WebSearchClient,
     WebSearchUnavailable,
     apparent_case_detail,
+    public_authority_question,
     trust_tiers,
     web_search_enabled,
 )
@@ -165,10 +166,7 @@ def _authority_questions(open_items):
         if not authority:
             continue
         questions.append({
-            "question": (
-                f"What does {authority} require, what is its general scope, "
-                "and is it currently in effect or amended?"
-            ),
+            "question": public_authority_question(authority),
             "authority": authority,
             "why": "The library did not settle this public authority.",
             "unitIds": [],

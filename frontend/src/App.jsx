@@ -191,6 +191,8 @@ export function App() {
   const [saveDraftToLegalServer, setSaveDraftToLegalServer] = useState(true);
   const [draftDelivery, setDraftDelivery] = useState(null);
   const [exportBusy, setExportBusy] = useState(false);
+  const closeReviewedExport = React.useCallback(() => setReviewedExport(null), []);
+  useEffect(closeReviewedExport, [location.pathname, closeReviewedExport]);
   const [triageHistory, setTriageHistory] = useState([]);
   const [selectedTriageRubricId, setSelectedTriageRubricId] = useState("");
   const [draftAuthorProfile, setDraftAuthorProfile] = useState(emptyAuthorProfile);
@@ -640,6 +642,7 @@ export function App() {
       if (changedSessionFields.length) {
         const response = await api.checkpointSession(current.id, { revision: current.revision, ...checkpointFromWorkspace(workspaceSnapshot) });
         saved = response.session;
+        setSession(saved);
       }
       if (planDirty) {
         const response = await api.updateDraftPlan(saved.id, { draftPlan, goal: draftGoal, revision: saved.revision });
@@ -896,18 +899,30 @@ export function App() {
 
   const saveReviewedToLegalServer = saveDraftToLegalServer && saveAvailability({ bootstrapSave: boot?.legalserverSave }).available;
 
-  async function exportDraftDocument(draftDocument, review = null) {
+  async function exportDraftDocument(draftDocument, reviewed = false) {
     if (!draftDocument) return;
     setExportBusy(true);
     setError("");
     setDraftDelivery(null);
     try {
-      const response = review
-        ? await api.exportReviewedDraft(draftDocument.id, { ...review, saveToLegalServer: saveReviewedToLegalServer })
-        : await api.exportDraft(draftDocument.id, { saveToLegalServer: saveDraftToLegalServer });
+      let response;
+      if (reviewed) {
+        const savedDraft = workspace.unsavedDraftIds.includes(draftDocument.id)
+          ? await saveDraftDocument(draftDocument) : draftDocument;
+        if (!savedDraft) throw new Error("The document could not be saved.");
+        const savedSession = await saveSessionChanges();
+        if (!savedSession) throw new Error("The drafting session could not be saved.");
+        response = await api.exportReviewedDraft(savedDraft.id, {
+          revision: savedDraft.revision, sessionRevision: savedSession.revision, saveToLegalServer: saveReviewedToLegalServer,
+        });
+      } else {
+        response = await api.exportDraft(draftDocument.id, { saveToLegalServer: saveDraftToLegalServer });
+      }
       await saveResponseAsFile(response, `draft-${draftDocument.id}.${draftDocument.exportFormat || "docx"}`);
       setDraftDelivery(deliveryFromHeaders(response));
+      if (reviewed) setReviewedExport(null);
     } catch (err) {
+      if (reviewed) throw err;
       setError(err.message);
     } finally {
       setExportBusy(false);
@@ -1812,12 +1827,10 @@ export function App() {
                     <button
                       className="btn btn-light"
                       type="button"
-                      disabled={exportBusy || documentSave.saving || sessionSave.saving || Boolean(workspace.conflict || sessionSave.conflict)
-                        || workspace.unsavedDraftIds.includes(draft.id) || sessionDirty
-                        || !sessionInMemory}
-                      onClick={() => setReviewedExport({ draft, revision: draft.revision, sessionRevision: session.revision })}
+                      disabled={exportBusy || documentSave.saving || sessionSave.saving || !sessionInMemory}
+                      onClick={() => setReviewedExport(draft.id)}
                     >
-                      Export reviewed copy · no AI
+                      Review and export…
                     </button>
                   )}
                   <button
@@ -1831,15 +1844,13 @@ export function App() {
                 </div>
               )}
             </div>
-            {reviewedExport && reviewedExport.draft.id === draft?.id && (
+            {draft && reviewedExport === draft.id && (
               <ReviewedExportDialog
                 saveToLegalServer={saveReviewedToLegalServer}
-                onCancel={() => setReviewedExport(null)}
-                onConfirm={() => {
-                  const { draft: reviewedDraft, revision, sessionRevision } = reviewedExport;
-                  setReviewedExport(null);
-                  exportDraftDocument(reviewedDraft, { revision, sessionRevision });
-                }}
+                needsSave={workspace.unsavedDraftIds.includes(draft.id) || sessionDirty}
+                conflict={Boolean(workspace.conflict || sessionSave.conflict)}
+                onCancel={closeReviewedExport}
+                onConfirm={() => exportDraftDocument(draft, true)}
               />
             )}
             <RevisionPlanModal
