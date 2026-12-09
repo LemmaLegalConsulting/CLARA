@@ -104,3 +104,20 @@ npm --prefix frontend run test:e2e -- e2e/legalserver-live-write.spec.js
 
 The test reads the case file after each write phase and checks the remote note
 body, document inventory, and AI-audit note. Do not run it against production.
+
+### Synthetic research thread switching
+
+`npx playwright test --config playwright.research.config.js` builds and serves
+only the frontend, intercepting all API requests with two synthetic threads.
+It covers delayed answers/history, retry, keyboard, 390px layout, AI indicators,
+loading, clearing, and persistent status regions. Unexpected external requests
+are blocked. No backend or live integration is used.
+
+Optional runner settings:
+- `RESEARCH_BASE_URL`: an already-running local static frontend (otherwise port 4186).
+- `RESEARCH_CHROMIUM_PATH`: an existing approved Chromium executable.
+- `RESEARCH_EVIDENCE_DIR`: a private local directory for screenshots and axe JSON
+  (otherwise Playwright's test output directory).
+- `RESEARCH_AXE_PATH`: a locally installed `axe-core/axe.min.js`. Without it the
+  separate axe test is explicitly skipped. This checks DOM accessibility;
+  audible screen-reader announcements still need assistive-technology testing.
