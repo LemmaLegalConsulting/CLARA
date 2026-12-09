@@ -35,6 +35,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import yaml
 from docx import Document
@@ -43,6 +44,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from django.utils.text import slugify
 
+from apps.sources.library import load_manifest
 from apps.templates_app.refinements import (
     RefinementError,
     Refinements,
@@ -133,6 +135,10 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def docx_template_slug(source: Path) -> str:
+    return slugify(source.stem) or "document-template"
 
 
 def normalize_label(text: str) -> str:
@@ -745,24 +751,49 @@ def infer_description(title: str) -> str:
     return f"Maintained Word template for {title}."
 
 
-def ingest_docx(source: Path, prepared_root: Path, snippets_root: Path, *, force=False) -> Path:
-    source = source.resolve()
-    slug = slugify(source.stem) or "document-template"
-    package_dir = prepared_root / slug
-    package_dir.mkdir(parents=True, exist_ok=True)
-    manifest_path = package_dir / "manifest.yaml"
-    source_checksum = sha256_file(source)
-    refinements = load_refinements(prepared_root.parent.resolve(), slug)
-    refinements_checksum = refinements.sha256 if refinements else ""
-    if manifest_path.exists() and not force:
-        existing = yaml.safe_load(manifest_path.read_text()) or {}
-        if (
-            existing.get("source", {}).get("sha256") == source_checksum
-            and existing.get("source", {}).get("converter_version") == CONVERTER_VERSION
-            and (existing.get("source", {}).get("refinements") or {}).get("sha256", "") == refinements_checksum
-        ):
-            return manifest_path
+def ingest_docx(
+    source: Path, prepared_root: Path, snippets_root: Path, *, force=False,
+    source_identity: Path | None = None, provider_root: Path | None = None,
+) -> Path:
+    provider_root = (provider_root or prepared_root.parent).resolve()
+    if source_identity is not None:
+        return _convert_docx(source, source_identity, prepared_root, snippets_root, provider_root, force)
+    # The converter opens a DOCX several times. An ordinary import needs the
+    # same stable input as confirmation, including when an editor saves again.
+    with TemporaryDirectory() as scratch:
+        identity = source.resolve()
+        snapshot = Path(scratch) / "source.docx"
+        shutil.copyfile(identity, snapshot)
+        return _convert_docx(snapshot, identity, prepared_root, snippets_root, provider_root, force)
 
+
+def _convert_docx(source, identity, prepared_root, snippets_root, provider_root, force):
+    slug = docx_template_slug(identity)
+    package_dir = prepared_root / slug
+    manifest_path = package_dir / "manifest.yaml"
+    previous = manifest_path
+    if not previous.exists() and prepared_root.parent.resolve() != provider_root:
+        previous = provider_root / "document-templates" / slug / "manifest.yaml"
+    source_checksum = sha256_file(source)
+    refinements = load_refinements(provider_root, slug)
+    refinements_checksum = refinements.sha256 if refinements else ""
+    source_path = identity
+    if identity.is_relative_to(provider_root):
+        source_path = identity.relative_to(provider_root)
+    source_path = source_path.as_posix()
+    if previous.exists() and not force:
+        existing = load_manifest(previous) or {}
+        provenance = existing.get("source") or {}
+        if (
+            provenance.get("sha256") == source_checksum
+            and provenance.get("path") == source_path
+            and provenance.get("converter_version") == CONVERTER_VERSION
+            and (provenance.get("refinements") or {}).get("sha256", "") == refinements_checksum
+            and _docx_assets_match(previous, existing)
+        ):
+            return previous
+
+    package_dir.mkdir(parents=True, exist_ok=True)
     original = load_source(source, refinements)
     blocks = apply_block_overrides(discover_blocks(original), refinements)
     block_bodies = {block.key: _converted_block_body(original, block) for block in blocks}
@@ -805,24 +836,20 @@ def ingest_docx(source: Path, prepared_root: Path, snippets_root: Path, *, force
             }
         )
 
-    try:
-        source_path = source.relative_to(prepared_root.parent.resolve()).as_posix()
-    except ValueError:
-        source_path = source.as_posix()
-    kind = infer_kind(source.stem)
+    kind = infer_kind(identity.stem)
     manifest = {
         "schema_version": MANIFEST_VERSION,
         "slug": slug,
-        "title": source.stem,
+        "title": identity.stem,
         "kind": kind,
-        "description": infer_description(source.stem),
-        "goal": infer_goal(source.stem, kind),
+        "description": infer_description(identity.stem),
+        "goal": infer_goal(identity.stem, kind),
         "negative_goal": "",
         "aliases": [],
         "jurisdiction": "Ohio",
         "source_label": "Content library",
         "active": True,
-        "render": {"strategy": "full_document", "docx": "template.docx"},
+        "render": {"strategy": "full_document", "docx": "template.docx", "sha256": sha256_file(template_path)},
         "source": {
             "path": source_path,
             "sha256": source_checksum,
@@ -837,9 +864,25 @@ def ingest_docx(source: Path, prepared_root: Path, snippets_root: Path, *, force
         "blocks": block_rows,
     }
     if refinements:
-        _apply_refinement_metadata(manifest, refinements, prepared_root.parent)
+        _apply_refinement_metadata(manifest, refinements, provider_root)
+    if prepared_root.parent.resolve() != provider_root and not _docx_assets_match(manifest_path, manifest):
+        raise ValueError(f"Could not verify staged DOCX assets for {slug}")
     manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False, allow_unicode=True))
     return manifest_path
+
+
+def _docx_assets_match(manifest_path, manifest):
+    render = manifest.get("render") or {}
+    package = manifest_path.parent
+    root = package.parent.parent
+    assets = [(package / "template.docx", render.get("sha256"))]
+    for block in manifest.get("blocks") or []:
+        assets.append((root / block["docx"], block.get("sha256")))
+    return (
+        render.get("docx") == "template.docx"
+        and bool(manifest.get("blocks"))
+        and all(digest and path.is_file() and sha256_file(path) == digest for path, digest in assets)
+    )
 
 
 def _option_value(option):
@@ -874,42 +917,54 @@ def _apply_refinement_metadata(manifest: dict, refinements: Refinements, content
     manifest["source"]["refinements"] = {"path": path, "sha256": refinements.sha256}
 
 
-def promote_shared_blocks(manifest_paths: list[Path], snippets_root: Path, *, force=False):
+def promote_shared_blocks(manifest_paths: list[Path], snippets_root: Path, *, force=False, provider_root=None):
     candidates = defaultdict(list)
     for manifest_path in manifest_paths:
-        manifest = yaml.safe_load(manifest_path.read_text()) or {}
+        manifest = load_manifest(manifest_path) or {}
         for block in manifest.get("blocks", []):
             if block.get("type") not in {"caption", "signature", "certificate"}:
                 continue
             normalized = re.sub(r"\s+", " ", block.get("body", "")).strip().lower()
             if normalized:
-                candidates[(block["type"], hashlib.sha256(normalized.encode()).hexdigest())].append(block)
+                key = (block["type"], hashlib.sha256(normalized.encode()).hexdigest())
+                candidates[key].append(manifest_path.parents[2] / block["docx"])
     promoted = []
     for (block_type, _digest), rows in candidates.items():
         if len(rows) < 2:
             continue
-        source = snippets_root.parent / rows[0]["docx"]
+        source = rows[0]
         destination = snippets_root / "_shared" / "blocks" / f"{block_type}.docx"
         destination.parent.mkdir(parents=True, exist_ok=True)
-        if not destination.exists() or force:
+        live = (provider_root or snippets_root.parent) / destination.relative_to(snippets_root.parent)
+        if force or (not destination.exists() and not live.exists()):
             shutil.copy2(source, destination)
         promoted.append(destination)
     return promoted
 
 
-def ingest_directory(source_root: Path, prepared_root: Path, snippets_root: Path, *, force=False):
+def _is_original(path, provider_root):
+    if path.name.startswith("~$"):
+        return False
+    if provider_root and path.is_relative_to(provider_root):
+        # A directory argument can include the provider itself. Ignore only
+        # our reserved working trees directly beneath that provider.
+        return not path.relative_to(provider_root).parts[0].startswith(".template-import-")
+    return True
+
+
+def ingest_directory(source_root: Path, prepared_root: Path, snippets_root: Path, *, force=False, provider_root=None):
     from apps.templates_app.spreadsheets import ingest_xlsx
 
     manifests = [
-        ingest_docx(path, prepared_root, snippets_root, force=force)
+        ingest_docx(path, prepared_root, snippets_root, force=force, provider_root=provider_root)
         for path in sorted(source_root.rglob("*.docx"))
-        if not path.name.startswith("~$")
+        if _is_original(path, provider_root)
     ]
-    promote_shared_blocks(manifests, snippets_root, force=force)
+    promote_shared_blocks(manifests, snippets_root, force=force, provider_root=provider_root)
     # Some maintained exhibits are workbooks rather than filings.
     manifests += [
-        ingest_xlsx(path, prepared_root, force=force)
+        ingest_xlsx(path, prepared_root, force=force, provider_root=provider_root)
         for path in sorted(source_root.rglob("*.xlsx"))
-        if not path.name.startswith("~$")
+        if _is_original(path, provider_root)
     ]
     return manifests

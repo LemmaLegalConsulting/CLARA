@@ -108,11 +108,11 @@ async function selectCase(page, item) {
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: item.caseNumber }).filter({ hasText: item.client });
   await expect(row).toBeVisible();
-  const activate = row.getByRole("button", { name: "Make active" });
+  const activate = row.getByRole("button", { name: "Select case" });
   if (await activate.count()) {
     await activate.click();
   } else {
-    await expect(row.getByText("Active", { exact: true })).toBeVisible();
+    await expect(row.getByText("Selected", { exact: true })).toBeVisible();
   }
   await expect(page.getByRole("button", { name: item.client, exact: true })).toBeVisible();
 }
@@ -164,7 +164,7 @@ test.describe("template and case combinations", () => {
         await expect(page.locator(".draft-block-header h4", { hasText: combination.expectedBlock }).first()).toBeVisible();
         await expect(page.locator(".draft-editor")).not.toContainText("No facts selected for this section.");
       }
-      const exportButton = page.getByRole("button", { name: combination.exportLabel || "Export to Word" });
+      const exportButton = page.getByRole("button", { name: combination.exportLabel || "Export draft to Word" });
       await expect(exportButton).toBeVisible();
       if (combination.downloadExtension) {
         const downloadPromise = page.waitForEvent("download");
@@ -172,8 +172,8 @@ test.describe("template and case combinations", () => {
         const download = await downloadPromise;
         expect(download.suggestedFilename()).toMatch(new RegExp(`${combination.downloadExtension.replace(".", "\\.")}$`));
       }
-      await page.getByRole("button", { name: "Validate", exact: true }).click();
-      await expect(page.getByRole("button", { name: "Recheck", exact: true })).toBeVisible({ timeout: modelTimeout });
+      await page.getByRole("button", { name: "Validate · repairs may use AI", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Recheck · repairs may use AI", exact: true })).toBeVisible({ timeout: modelTimeout });
     });
   }
 });

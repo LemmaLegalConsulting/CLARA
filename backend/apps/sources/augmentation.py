@@ -182,6 +182,7 @@ def augmented_search(
     max_rounds=2,
     minimum_results=4,
     allow_source_expansion=True,
+    allow_ai_rerank=True,
 ):
     """Run retrieval once, then add bounded related-source follow-ups when needed."""
     try:
@@ -202,6 +203,7 @@ def augmented_search(
         limit_per_source=limit_per_source,
         user=user,
         request=request,
+        allow_ai_rerank=allow_ai_rerank,
     )
     rounds = [{
         "query": query,
@@ -250,6 +252,7 @@ def augmented_search(
                 limit_per_source=max(2, min(limit_per_source, 4)),
                 user=user,
                 request=request,
+                allow_ai_rerank=allow_ai_rerank,
             )
             results.extend(followup_results)
             added_source_ids.extend(source_id for source_id in plan.source_ids if source_id not in selected_source_ids + added_source_ids)

@@ -83,6 +83,17 @@ test("a download also reports when its AI audit case note failed", () => {
   });
 });
 
+test("a saved document and a skipped audit note retain separate outcomes", () => {
+  const response = { headers: headers({
+    "X-LegalServer-Delivery": "saved",
+    "X-LegalServer-AI-Audit": "skipped",
+    "X-LegalServer-AI-Audit-Message": "Audit note skipped.",
+  }) };
+  assert.deepEqual(deliveryFromHeaders(response), {
+    status: "saved", auditStatus: "skipped", message: "Audit note skipped.",
+  });
+});
+
 test("a download with no delivery headers reports nothing rather than a false success", () => {
   assert.equal(deliveryFromHeaders({ headers: headers({}) }), null);
   assert.equal(deliveryFromHeaders(null), null);

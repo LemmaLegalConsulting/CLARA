@@ -121,3 +121,58 @@ def ai_audit_case_note(audit):
                 lines.append(f"    Excerpt: {source['excerpt']}")
     lines.extend(["", REVIEW_FOOTER])
     return "\n".join(lines).strip()
+
+
+def reviewed_ai_audit_case_note(draft, review):
+    """Snapshot AI suggestions and subsequent changes at the attested revision."""
+    from apps.drafting.models import DocumentComponent
+
+    sections = []
+    components = (
+        DocumentComponent.objects.filter(document=draft)
+        .prefetch_related("versions")
+        .order_by("position", "id")
+    )
+    for component in components:
+        versions = sorted(component.versions.all(), key=lambda version: version.sequence)
+        first_ai = next((version.sequence for version in versions if version.origin == "ai"), None)
+        if first_ai is None:
+            continue
+        lines = [component.label or component.stable_key]
+        previous = None
+        for version in versions:
+            if version.sequence < first_ai:
+                continue
+            origin = {
+                "ai": "AI suggestion",
+                "human": "Human edit",
+                "rollback": "Restored an earlier version",
+                "validation_repair": "Validation repair",
+                "template": "Template change",
+            }.get(version.origin, "Recorded change")
+            current = version is versions[-1] and not component.removed_at
+            state = "in reviewed document" if current else "not current"
+            lines.append(f"{origin}, version {version.sequence} ({state}) · {version.created_at.isoformat()}")
+            if version.origin != "ai" and previous is not None and version.body == previous.body:
+                lines.append("[No change to the section text]")
+            else:
+                lines.append(version.body.strip() or "[No section text]")
+            previous = version
+        if component.removed_at:
+            lines.append(f"Section removed before review · {component.removed_at.isoformat()}")
+        sections.append("\n".join(lines))
+    if not sections:
+        return ""
+
+    reviewer = review.reviewer
+    name = (reviewer.get_full_name() or reviewer.get_username()) if reviewer else "Unknown"
+    return "\n\n".join([
+        "AI DRAFTING AUDIT · INTERNAL CASE NOTE",
+        (
+            f"Document: {draft.title or 'Untitled draft'} (CLARA draft {draft.pk})\n"
+            f"Reviewed by: {name} · {review.created_at.isoformat()}\n"
+            f"Draft revision: {review.draft_revision}; session revision: {review.session_revision}\n"
+            f"Reviewed Word file SHA-256: {review.content_sha256}"
+        ),
+        *sections,
+    ])

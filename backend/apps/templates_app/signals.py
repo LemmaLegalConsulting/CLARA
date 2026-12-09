@@ -6,7 +6,8 @@ from django.db import OperationalError, ProgrammingError
 from django.db.models.signals import post_migrate
 from django.dispatch import receiver
 
-from apps.templates_app.content_library import sync_prepared_templates, sync_template_overrides
+from apps.templates_app.publication import TemplatePublicationUnavailable
+from apps.templates_app.content_library import indexed_catalog, sync_template_overrides
 
 
 logger = logging.getLogger(__name__)
@@ -22,8 +23,10 @@ def _sync_once():
         if _initial_sync_done:
             return
         try:
-            sync_prepared_templates()
-            sync_template_overrides()
+            with indexed_catalog(timeout=0):
+                sync_template_overrides()
+        except TemplatePublicationUnavailable:
+            return  # A later request retries after publication or recovery.
         except (OperationalError, ProgrammingError):
             # The first process import can occur before migrations. post_migrate
             # or the first request after migration will retry.

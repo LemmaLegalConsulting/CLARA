@@ -27,12 +27,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import lru_cache
+import re
 from urllib.parse import urlsplit
 
 import yaml
 from django.conf import settings
 
 from apps.ai.openai_client import OpenAIBackendError, OpenAICompatibleClient
+from apps.ai.prompt_catalog import render_prompt
 from apps.core.content_library import content_path
 
 
@@ -42,6 +44,30 @@ MAX_QUESTION_CHARS = 600
 UNLISTED = "unlisted"
 # Rank 1 is the incorporated library, which is not web search; see the YAML.
 LIBRARY_RANK = 1
+
+
+# Guard obvious case details without claiming to anonymize free text.
+_IDENTIFYING_PATTERNS = (
+    ("a street address", re.compile(
+        r"\b\d{1,6}\s+(?:[A-Z][a-z]+\s){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|"
+        r"Boulevard|Blvd|Way|Place|Pl|Circle|Cir|Parkway|Pkwy|Terrace|Ter)\b\.?", re.I)),
+    ("a date", re.compile(
+        r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b"
+        r"|\b\d{1,2}/\d{1,2}/\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b")),
+    ("a dollar amount", re.compile(r"\$\s?\d")),
+    ("a case number", re.compile(r"\b(?:case\s+no\.?|CV|CVG|CVF|CA)[\s-]*\d{2,}[-\d]*", re.I)),
+    ("an email address", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b")),
+    ("a telephone number", re.compile(r"(?<!\d)(?:\+?1[-. ]?)?(?:\(\d{3}\)|\d{3})[-. ]?\d{3}[-. ]?\d{4}(?!\d)")),
+    ("a unit number", re.compile(r"\b(?:Unit|Apt\.?|Apartment|Suite)\s+#?\w+\b")),
+    ("a private link or contact address", re.compile(r"@|https?://", re.I)),
+    ("a Social Security number", re.compile(r"\b\d{3}[- ]\d{2}[- ]\d{4}\b")),
+    ("a first-person case detail", re.compile(r"\b(?:my|our)\s+(?:client|landlord|tenant|case|hearing|address|lease|home|building)\b", re.I)),
+)
+
+
+def apparent_case_detail(question):
+    """Return only the kind of detail detected, never the matching text."""
+    return next((label for label, pattern in _IDENTIFYING_PATTERNS if pattern.search(question)), "")
 
 
 class WebSearchUnavailable(RuntimeError):
@@ -167,10 +193,10 @@ def trust_tiers():
     return search_policy().tiers
 
 
-def allowed_domains():
-    """Domains passed as a hard allow-list: only in restrict mode."""
+def allowed_domains(*, restrict=False):
+    """Reviewed domains, only when the policy or caller requires restriction."""
     policy = search_policy()
-    if policy.mode != RESTRICT:
+    if not restrict and policy.mode != RESTRICT:
         return []
     domains = policy.listed_domains
     if len(domains) > MAX_ALLOWED_DOMAINS:
@@ -207,6 +233,10 @@ def tier_for_url(url):
         if not tier.catch_all and tier.hosts(host):
             return tier
     return policy.catch_all or UNLISTED_TIER
+
+
+def public_authority_question(authority):
+    return render_prompt("web_search.public_authority", allow_database_override=False, authority=authority).user.strip()
 
 
 def web_search_enabled():
@@ -286,7 +316,7 @@ class WebSearchClient:
         except OpenAIBackendError as exc:
             raise WebSearchUnavailable(str(exc)) from exc
 
-    def search(self, question, *, instructions, model=None, reasoning_level=None):
+    def search(self, question, *, instructions, model=None, reasoning_level=None, restrict=False):
         question = str(question or "").strip()
         if not question:
             raise ValueError("A web search needs a question.")
@@ -299,14 +329,17 @@ class WebSearchClient:
         selected_model = model or self.model or OpenAICompatibleClient_model()
         policy = search_policy()
         filters = {}
-        if policy.mode == RESTRICT:
-            filters["allowed_domains"] = allowed_domains()
+        if restrict or policy.mode == RESTRICT:
+            domains = allowed_domains(restrict=restrict)
+            if not domains:
+                raise WebSearchUnavailable("No public search domains are configured.")
+            filters["allowed_domains"] = domains
         if policy.blocked_domains:
             filters["blocked_domains"] = list(policy.blocked_domains)
         tool = {"type": getattr(settings, "AI_WEB_SEARCH_TOOL", "web_search") or "web_search"}
         if filters:
             tool["filters"] = filters
-        preference = preference_instructions() if policy.mode == PREFER else ""
+        preference = preference_instructions() if policy.mode == PREFER and not restrict else ""
         request = {
             "model": selected_model,
             "instructions": f"{instructions}\n\n{preference}".strip(),

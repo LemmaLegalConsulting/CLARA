@@ -177,7 +177,7 @@ test("every screen in the sidebar opens and renders", async ({ page }) => {
   // No case is active until the advocate chooses one; the first row is never
   // chosen for them. Then choose the stub case, as an advocate would.
   await expect(page.locator(".topbar-case")).toHaveCount(0);
-  await page.getByRole("button", { name: "Make active" }).first().click();
+  await page.getByRole("button", { name: "Select case" }).first().click();
   await expect(page.locator(".topbar-case")).toContainText(MATTER.client);
 
   for (const screen of SCREENS) {
@@ -192,7 +192,7 @@ test("the draft workflow steps each render", async ({ page }) => {
   const errors = watchForErrors(page);
   await page.goto("/");
   // With no case, Draft lists saved work and asks for a case; setup needs one.
-  await page.getByRole("button", { name: "Make active" }).first().click();
+  await page.getByRole("button", { name: "Select case" }).first().click();
   await page.locator("nav.mode-list button", { hasText: "Draft" }).click();
 
   const steps = page.locator(".stepper button.step");
@@ -216,7 +216,7 @@ test("the address bar names the screen and the case, and survives a reload", asy
   const errors = watchForErrors(page);
   await page.goto("/");
   await expect(page).toHaveURL(/\/cases$/);
-  await page.getByRole("button", { name: "Make active" }).first().click();
+  await page.getByRole("button", { name: "Select case" }).first().click();
   await expect(page).toHaveURL(/\/cases\/26-0001$/);
 
   await page.locator("nav.mode-list button", { hasText: "Draft" }).click();
@@ -296,6 +296,83 @@ test("a link this version cannot open says so rather than opening something else
   await expect(page).toHaveURL(/\/drafting\/26-0001\/sessions\/184\/drafts\/391\/export$/);
 });
 
+test("reviewed Word export tells staff when a separate LegalServer audit will be saved", async ({ page }, testInfo) => {
+  const submitted = [];
+  await page.route("**/api/bootstrap/", (route) => route.fulfill({
+    json: { ...RESPONSES["/bootstrap/"], legalserverSave: { configured: true, defaults: { documents: true } } },
+  }));
+  await page.route("**/api/drafts/391/export/", (route) => {
+    submitted.push(route.request().postDataJSON());
+    return route.fulfill({
+      body: "Synthetic Word response",
+      headers: {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "Content-Disposition": 'attachment; filename="answer-reviewed.docx"',
+        "X-LegalServer-Delivery": "saved",
+        "X-LegalServer-Delivery-Message": "Saved the document to LegalServer.",
+        "X-LegalServer-AI-Audit": "failed",
+        "X-LegalServer-AI-Audit-Message": "Could not save the AI audit case note to LegalServer.",
+      },
+    });
+  });
+  const errors = watchForErrors(page);
+  await page.goto("/drafting/26-0001/sessions/184/drafts/391");
+  const open = page.getByRole("button", { name: "Review and export…", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Export reviewed copy" });
+  const save = page.getByRole("checkbox", { name: "Save a copy to the LegalServer case file" });
+  await expect(save).toBeChecked();
+  await open.press("Enter");
+  await expect(dialog).toHaveAccessibleDescription(/review ID.*separate LegalServer case note/);
+  const download = dialog.getByRole("button", { name: "Download Word file" });
+  await expect(download).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: /I reviewed this version/ }).press("Space");
+  await testInfo.attach("reviewed-export-legalserver-audit", { body: await page.screenshot(), contentType: "image/png" });
+  const downloadEvent = page.waitForEvent("download");
+  await download.press("Enter");
+  expect((await downloadEvent).suggestedFilename()).toBe("answer-reviewed.docx");
+  await expect(page.getByRole("status").filter({ hasText: /Could not save the AI audit case note/ })).toBeVisible();
+  expect(submitted).toEqual([{ reviewed: true, revision: 3, sessionRevision: 2, saveToLegalServer: true }]);
+
+  await save.uncheck();
+  await open.press("Enter");
+  await expect(dialog).toHaveAccessibleDescription(/AI log stays in CLARA/);
+  expect(errors).toEqual([]);
+});
+
+test("review saves edits only on confirmation and retries a failed save before downloading", async ({ page }) => {
+  const calls = [];
+  await page.route("**/api/drafts/391/", (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const update = route.request().postDataJSON();
+    calls.push(["save", update.revision]);
+    if (calls.length === 1) return route.fulfill({ status: 400, json: { error: "Could not save." } });
+    return route.fulfill({ json: { draft: { ...SAVED_DRAFT, ...update, revision: 4 } } });
+  });
+  await page.route("**/api/drafts/391/export/", (route) => {
+    calls.push(["export", route.request().postDataJSON().revision]);
+    return route.fulfill({ body: "Synthetic Word response" });
+  });
+  await page.goto("/drafting/26-0001/sessions/184/drafts/391");
+  await typeIntoDocument(page, " Revised for review.");
+  const open = page.getByRole("button", { name: "Review and export…" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Export reviewed copy" });
+  const confirm = dialog.getByRole("button", { name: "Save and download Word file" });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(calls).toEqual([]);
+  await open.click();
+  await dialog.getByRole("checkbox").check();
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(calls).toEqual([["save", 3]]);
+  const download = page.waitForEvent("download");
+  await confirm.click();
+  await download;
+  await expect(dialog).toHaveCount(0);
+  expect(calls).toEqual([["save", 3], ["save", 3], ["export", 4]]);
+});
+
 // Opening saved work is reading it. Any write while following links is a bug.
 function watchForWrites(page) {
   const writes = [];
@@ -326,6 +403,10 @@ test("a saved document survives a reload without anything being regenerated", as
   await expectScreenRenders(errors, page.locator(".editor-panel"));
   await page.reload();
   await expectScreenRenders(errors, page.locator(".editor-panel"));
+  await page.getByRole("button", { name: "Refine with AI" }).click();
+  const refine = page.getByRole("dialog", { name: "Refine section" });
+  await expect(refine.getByRole("textbox", { name: "Instructions for AI refinement" })).toBeVisible();
+  await refine.getByRole("button", { name: "Cancel" }).click();
   await page.goto("/drafting/26-0001/sessions/184/plan");
   await expectScreenRenders(errors, page.locator("main.workspace .panel").first());
   await expect(page).toHaveURL(/\/sessions\/184\/plan$/);
@@ -529,6 +610,66 @@ test("a fill session on another case, or missing, does not open", async ({ page 
   await expectScreenRenders(errors, page.getByText("This saved work is not available"));
 });
 
+test("corpus search labels the next request and reports an unused AI option", async ({ page }) => {
+  await page.route("**/api/research/search/status/", (route) =>
+    route.fulfill({ json: { ...bodyFor(route.request().url()), ai: { available: true } } }));
+  const requests = [];
+  await page.route("**/api/research/search/", (route) => {
+    const request = route.request().postDataJSON();
+    requests.push([request.aiRerank, request.aiSynthesis]);
+    return route.fulfill({ json: {
+      ...bodyFor(route.request().url()),
+      ai: {
+        rerank: { requested: false, applied: false },
+        synthesis: { requested: request.aiSynthesis, applied: false, reason: "No results to summarize." },
+      },
+    } });
+  });
+  await page.goto("/research/search");
+  await page.getByRole("textbox", { name: "Search the corpus" }).fill("rent");
+  await page.getByRole("button", { name: "Search without AI" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "No AI." })).toBeVisible();
+  await page.getByText("Search options", { exact: false }).first().click();
+  await page.getByRole("checkbox", { name: /Write a cited summary/ }).check();
+  await expect(page.getByRole("button", { name: "Search with AI" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "No AI output was applied" })).toBeVisible();
+  expect(requests).toEqual([[false, false], [false, true]]);
+});
+
+test("research action labels follow the request and the completed reply", async ({ page }) => {
+  await page.goto("/research/search");
+  await expect(page.getByRole("button", { name: "Search without AI" })).toBeVisible();
+  await page.getByRole("tab", { name: "Ask a question" }).click();
+  const ai = page.getByRole("checkbox", { name: "AI answer" });
+  await expect(page.getByRole("button", { name: "Ask sources with AI" })).toBeVisible();
+  await ai.uncheck();
+  await page.getByRole("textbox", { name: "Research question" }).fill("rent");
+  const requests = [];
+  await page.route("**/api/research/", (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { usedAi: false, results: [] } });
+  });
+  await page.getByRole("button", { name: "Search sources without AI" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Searched without AI" })).toContainText("rent");
+  expect(requests.map((request) => request.useAi)).toEqual([false]);
+  await ai.check();
+  await expect(page.getByRole("status").filter({ hasText: "Searched without AI" })).toBeVisible();
+});
+
+test("drafting offers template fill without starting an AI plan", async ({ page }) => {
+  const writes = watchForWrites(page);
+  await page.setViewportSize({ width: 800, height: 750 });
+  await page.goto("/drafting/26-0001/new");
+  await expect(page.getByRole("button", { name: "Make plan · may use AI" })).toBeVisible();
+  const sidebar = await page.locator("aside.sidebar").boundingBox();
+  const workspace = await page.getByRole("main").boundingBox();
+  expect(sidebar.x + sidebar.width).toBeLessThanOrEqual(workspace.x);
+  await page.getByRole("button", { name: "Fill template without AI" }).click();
+  await expect(page).toHaveURL(/\/template-fill\/26-0001$/);
+  await expect(page.getByRole("heading", { name: "Fill template — no AI" })).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
 test("research tabs, threads, and opened decisions have URLs", async ({ page }) => {
   await page.route("**/api/research/**", (route) => {
     const url = new URL(route.request().url());
@@ -621,7 +762,7 @@ test("fill template upload, optional answers, save and DOCX download", async ({ 
     return route.fulfill({ json: { templates: [], sessions: uploaded ? [{ id: 81, title: session.title, updatedAt: "2026-09-25T12:00:00Z" }] : [] } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Make active" }).first().click();
+  await page.getByRole("button", { name: "Select case" }).first().click();
   await page.locator("nav.mode-list button", { hasText: "Fill template" }).click();
   await page.getByLabel("Or upload a DOCX template (up to 15 MB)").setInputFiles({ name: "motion.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: Buffer.from("synthetic upload") });
   await expect(page.getByRole("textbox", { name: "Client", exact: true })).toHaveValue("Sample Client");
@@ -916,3 +1057,44 @@ for (const extension of ["docx", "pdf"]) {
     await expect(page.getByText("The original file is unavailable. Upload it again and run the gym.")).toBeVisible();
   });
 }
+
+test("Research web search is explicit and sends only a selected topic", async ({ page }, testInfo) => {
+  const sent = [];
+  const source = "https://codes.ohio.gov/ohio-revised-code/section-5321.16";
+  await page.route("**/api/research/web/", (route) => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({ json: { available: true, maxCitationLength: 80, topics: [{ id: "security-deposits", label: "Ohio security deposits" }] } });
+    }
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: { sources: [{ url: source, title: "Ohio security deposit law", trustLabel: "Official government website" }] } });
+  });
+  const errors = watchForErrors(page);
+  await page.goto("/research/search");
+  const toggle = page.getByText("Search the public web", { exact: true });
+  await expect(toggle).toBeVisible();
+  const query = page.getByRole("combobox", { name: "Public legal topic" });
+  await expect(query).not.toBeVisible();
+  expect(sent).toEqual([]);
+  await toggle.press("Enter");
+  await expect(query).toHaveValue("");
+  await expect(query).toHaveAccessibleDescription(/case details stay in clara/i);
+  await query.selectOption("citation");
+  await expect(page.getByRole("textbox", { name: "Public citation" })).toHaveAccessibleDescription(/R.C. 5321.04/);
+  await query.selectOption("security-deposits");
+  await page.getByRole("button", { name: "Find public sources with AI" }).press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: /Open the originals to verify/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ohio security deposit law" })).toHaveAttribute("href", source);
+  await query.selectOption("citation");
+  await expect(page.getByRole("link", { name: "Ohio security deposit law" })).toHaveCount(0);
+  expect(sent).toEqual([{ query: "security-deposits" }]);
+  expect(errors).toEqual([]);
+  await testInfo.attach("research-web-synthetic", { body: await page.screenshot(), contentType: "image/png" });
+});
+
+test("Research web search is hidden when the installation has not enabled it", async ({ page }) => {
+  const status = page.waitForResponse("**/api/research/web/");
+  await page.goto("/research/search");
+  await status;
+  await expect(page.getByRole("textbox", { name: /Search the corpus/ })).toBeVisible();
+  await expect(page.getByText("Search the public web", { exact: true })).toHaveCount(0);
+});

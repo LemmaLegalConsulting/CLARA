@@ -35,6 +35,7 @@ Runtime settings are loaded from `.env` in the repository root. `.env` is intent
 - Case action recommendations default to `CASE_ACTION_MODEL` or `OPENAI_MODEL` when unset, so that workflow suggestions can use a different model from document drafting.
 - AI prompts are file-backed YAML entries in [`prompts/`](../prompts/README.md). Set `PROMPT_CATALOG_DIR` to a directory containing a benchmark variant catalog; enabled **Prompt overrides** in Django admin take precedence for operational edits.
 - Research is constrained to a jurisdiction. Set the organization fallback with `DEFAULT_JURISDICTION`; Django admin's **Organization settings** can override it, and each user can set a **Default research jurisdiction** in Profile. A selected matter's jurisdiction takes precedence over both.
+- Public web lookup in Research requires both `AI_WEB_SEARCH_ENABLED=true` and `AI_RESEARCH_WEB_SEARCH_ENABLED=true` and a web-capable Responses API model (`AI_WEB_SEARCH_MODEL` to override the default). The provider receives a fixed question about a selected topic or recognized public citation. Public links appear separately from corpus results. Argument Gym uses the first flag and can send fixed questions for supported citations.
 - Local ordinances and municipal court rules are a first-class source alongside statutes and case law. Coverage and acquisition routes are configured in [`content/ordinances/scope.yaml`](../content/ordinances/scope.yaml) and refreshed with `scripts/ingest_local_ordinances.py`; see [`docs/LOCAL_ORDINANCES.md`](LOCAL_ORDINANCES.md).
 - Public reusable legal-content defaults are maintained in [`content/`](../content/README.md). Private organization templates live outside source control under `ORGANIZATION_CONTENT_LIBRARY_DIR` (default `private-content/`) and override public defaults; `CONTENT_LIBRARY_DIR` configures only the public provider. Triage YAML seeds new database records without replacing admin edits.
 - Case-law PDFs, sidecar artifacts, and private organization content are side-loaded outside git through the document storage layer in [`apps.core.storage`](../backend/apps/core/storage.py). Every store is split into `raw/`, `validated/`, and `published/` areas, so a partial upload is never visible to retrieval. Local development and the mounted Azure Files deployment use `filesystem`; native Azure Blob and S3-compatible object stores are configuration changes. Authorized staff can version, review, publish, retire, and roll back treatises, local cases, and ordinances in Django admin; see [`docs/CONTENT_MAINTENANCE.md`](CONTENT_MAINTENANCE.md) and [`docs/CASELAW_INGESTION.md`](CASELAW_INGESTION.md).
@@ -286,6 +287,8 @@ its exhibits set aside (`/api/drafting-sessions/<id>/opposing-filing/`). A
 template that requires the filing will not generate without it.
 
 
+For local DOCX intake, `preflight_document_templates` prints a batch fingerprint. Use `confirm_document_templates --fingerprint` with the reviewed value and the same files in a disposable catalog. To finish an interrupted publication, run `ingest_document_templates --recover-only`. See the [intake guide and rehearsal](TEMPLATE_INTAKE.md).
+
 `ingest_document_templates` converts maintained originals into template packages
 that keep the author's wording:
 
@@ -533,7 +536,7 @@ unscoped name match, posted from a different case, was observed to match a
 document on the first case and reattach it to the second, moving one client's
 document onto another client's file.
 
-When a draft with recorded AI component versions is filed, the app also creates
+When a marked draft with recorded AI component versions is filed, the app also creates
 an **AI usage audit** case note. Refiling the same draft updates that note by its
 stable `ai-audit:draft:<id>` external id. The note lists each model-written
 component version (including versions later superseded by an attorney edit),
@@ -542,13 +545,10 @@ recorded, and its typed source bindings. The document upload remains available
 if this second write fails, and the export response reports the note failure
 separately.
 
-Every DOCX exported from a saved draft carries the same structured record in
+A marked Word draft carries the same structured record in
 the `Legal Drafting Tool AI Audit JSON` OOXML custom property. Companion custom
 properties expose the schema version and interaction, paragraph, and source
-counts. An empty versioned payload means no AI component version was recorded;
-the absence of the property means the document did not pass through this export
-pipeline. Custom properties preserve the full provenance record without adding
-audit text to the document's visible or filed prose.
+counts. The first page carries a “DO NOT FILE” warning. After an advocate confirms the saved revisions, the reviewed Word export carries a CLARA Review ID. Authorized administrators can use it to find the review record and the hash of the downloaded file. The reviewed copy omits the draft warning and AI audit properties. When LegalServer delivery is selected, the reviewed file and its audit case note are sent separately.
 
 Starting a new chat thread starts a new note.
 

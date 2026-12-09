@@ -36,6 +36,7 @@ import { AuthorProfile } from "./components/AuthorProfile.jsx";
 import { ChangePassword } from "./components/ChangePassword.jsx";
 import { CaseChat } from "./components/CaseChat.jsx";
 import { CasePreviewModal } from "./components/CasePreviewModal.jsx";
+import { ReviewedExportDialog } from "./components/ReviewedExportDialog.jsx";
 import { DraftEditor } from "./editor/DraftEditor.jsx";
 import { CaseSelector } from "./components/CaseSelector.jsx";
 import { DraftSupportReview } from "./components/DraftSupportReview.jsx";
@@ -50,7 +51,7 @@ import { factRecommendationState } from "./components/factReviewState.js";
 import { mergeFactIds } from "./components/factReviewState.js";
 import { LawReview } from "./components/LawReview.jsx";
 import LegalServerSaveToggle from "./components/LegalServerSaveToggle.jsx";
-import { deliveryFromHeaders, saveDefault } from "./components/legalServerSave.js";
+import { deliveryFromHeaders, saveAvailability, saveDefault } from "./components/legalServerSave.js";
 import { saveResponseAsFile } from "./components/downloadFile.js";
 import { PackagePanel } from "./components/PackagePanel.jsx";
 import { ResearchPanel } from "./components/ResearchPanel.jsx";
@@ -186,9 +187,12 @@ export function App() {
   const [stressTestBusy, setStressTestBusy] = useState(false);
   const [triageAssessment, setTriageAssessment] = useState(null);
   const [triageDelivery, setTriageDelivery] = useState(null);
+  const [reviewedExport, setReviewedExport] = useState(null);
   const [saveDraftToLegalServer, setSaveDraftToLegalServer] = useState(true);
   const [draftDelivery, setDraftDelivery] = useState(null);
   const [exportBusy, setExportBusy] = useState(false);
+  const closeReviewedExport = React.useCallback(() => setReviewedExport(null), []);
+  useEffect(closeReviewedExport, [location.pathname, closeReviewedExport]);
   const [triageHistory, setTriageHistory] = useState([]);
   const [selectedTriageRubricId, setSelectedTriageRubricId] = useState("");
   const [draftAuthorProfile, setDraftAuthorProfile] = useState(emptyAuthorProfile);
@@ -638,6 +642,7 @@ export function App() {
       if (changedSessionFields.length) {
         const response = await api.checkpointSession(current.id, { revision: current.revision, ...checkpointFromWorkspace(workspaceSnapshot) });
         saved = response.session;
+        setSession(saved);
       }
       if (planDirty) {
         const response = await api.updateDraftPlan(saved.id, { draftPlan, goal: draftGoal, revision: saved.revision });
@@ -892,16 +897,32 @@ export function App() {
     }
   }
 
-  async function exportDraftDocument(draftDocument) {
+  const saveReviewedToLegalServer = saveDraftToLegalServer && saveAvailability({ bootstrapSave: boot?.legalserverSave }).available;
+
+  async function exportDraftDocument(draftDocument, reviewed = false) {
     if (!draftDocument) return;
     setExportBusy(true);
     setError("");
     setDraftDelivery(null);
     try {
-      const response = await api.exportDraft(draftDocument.id, { saveToLegalServer: saveDraftToLegalServer });
+      let response;
+      if (reviewed) {
+        const savedDraft = workspace.unsavedDraftIds.includes(draftDocument.id)
+          ? await saveDraftDocument(draftDocument) : draftDocument;
+        if (!savedDraft) throw new Error("The document could not be saved.");
+        const savedSession = await saveSessionChanges();
+        if (!savedSession) throw new Error("The drafting session could not be saved.");
+        response = await api.exportReviewedDraft(savedDraft.id, {
+          revision: savedDraft.revision, sessionRevision: savedSession.revision, saveToLegalServer: saveReviewedToLegalServer,
+        });
+      } else {
+        response = await api.exportDraft(draftDocument.id, { saveToLegalServer: saveDraftToLegalServer });
+      }
       await saveResponseAsFile(response, `draft-${draftDocument.id}.${draftDocument.exportFormat || "docx"}`);
       setDraftDelivery(deliveryFromHeaders(response));
+      if (reviewed) setReviewedExport(null);
     } catch (err) {
+      if (reviewed) throw err;
       setError(err.message);
     } finally {
       setExportBusy(false);
@@ -1538,7 +1559,7 @@ export function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={mode === "draft" ? "app-shell drafting-shell" : "app-shell"}>
       <WakingNotice />
       <aside className="sidebar">
         <div className="brand"><img className="clara-logo" src="/clara-1-lighthouse-on-dark.svg" alt="CLARA — Cleveland Legal Aid Research Assistant" /></div>
@@ -1550,7 +1571,7 @@ export function App() {
         </div>
       </aside>
       <main className="workspace">
-        <header className="topbar">{matter && <div className="topbar-case"><div className="topbar-case-heading"><h2><button className="topbar-case-preview" type="button" aria-haspopup="dialog" title="Open case preview" onClick={() => setCasePreviewMatterId(matter.id)}><span>{matter.client}</span><FolderOpen size={17} /></button></h2>{selectedDraftDocument && <span className="selected-document-pill" title={`Selected document: ${selectedDraftDocument.title}`}><FileText size={14} /><span>{selectedDraftDocument.title}</span></span>}</div><div className="active-case-banner"><span>{matter.matter}{matter.posture ? ` · ${matter.posture}` : ""}</span><small>{matter.sourceSystem || "LegalServer"} case {matter.id}</small></div></div>}<div className="topbar-actions"><div className="dropdown account-dropdown"><button className="btn btn-light dropdown-toggle account-menu-toggle" type="button" aria-expanded={accountMenuOpen} onClick={() => setAccountMenuOpen((current) => !current)}><UserRound size={16} /><span className="account-name">{accountName}</span></button>{accountMenuOpen && <div className="dropdown-menu dropdown-menu-end show account-menu"><div className="account-menu-header"><span>Signed in as</span><strong>{accountName}</strong></div><button className="dropdown-item" type="button" onClick={() => { setAccountMenuOpen(false); setProfileOpen(true); }}><UserRound size={16} /> Profile</button><button className="dropdown-item" disabled={authBusy} type="button" onClick={handleLogout}><LogOut size={16} /> Sign out</button><div className="dropdown-divider" /><a className="dropdown-item" href={api.adminUrl()}><Settings size={16} /> Admin</a></div>}</div></div></header>
+        <header className="topbar">{matter && <div className="topbar-case"><div className="topbar-case-heading"><strong>Selected case</strong><h2><button className="topbar-case-preview" type="button" aria-haspopup="dialog" title="Open case preview" onClick={() => setCasePreviewMatterId(matter.id)}><span>{matter.client}</span><FolderOpen size={17} /></button></h2>{selectedDraftDocument && <span className="selected-document-pill" title={`Selected document: ${selectedDraftDocument.title}`}><FileText size={14} /><span>{selectedDraftDocument.title}</span></span>}</div><div className="active-case-banner"><span>{matter.matter}{matter.posture ? ` · ${matter.posture}` : ""}</span><small>{matter.sourceSystem || "LegalServer"} case {matter.id}</small></div></div>}<div className="topbar-actions"><div className="dropdown account-dropdown"><button className="btn btn-light dropdown-toggle account-menu-toggle" type="button" aria-expanded={accountMenuOpen} onClick={() => setAccountMenuOpen((current) => !current)}><UserRound size={16} /><span className="account-name">{accountName}</span></button>{accountMenuOpen && <div className="dropdown-menu dropdown-menu-end show account-menu"><div className="account-menu-header"><span>Signed in as</span><strong>{accountName}</strong></div><button className="dropdown-item" type="button" onClick={() => { setAccountMenuOpen(false); setProfileOpen(true); }}><UserRound size={16} /> Profile</button><button className="dropdown-item" disabled={authBusy} type="button" onClick={handleLogout}><LogOut size={16} /> Sign out</button><div className="dropdown-divider" /><a className="dropdown-item" href={api.adminUrl()}><Settings size={16} /> Admin</a></div>}</div></div></header>
         {profileOpen && <div className="modal-backdrop" role="presentation"><div className="profile-modal" ref={profileModalRef} role="dialog" aria-modal="true" aria-label="Profile"><div className="modal-heading"><h4>Profile</h4><button className="btn btn-light icon-button" type="button" onClick={() => setProfileOpen(false)} title="Close" aria-label="Close"><X size={16} /></button></div><AuthorProfile user={auth} onSaved={(profile) => { updateAuthProfile(profile); setProfileOpen(false); }} /><ChangePassword /></div></div>}
         {connectionSettingsOpen && <div className="modal-backdrop" role="presentation"><form className="profile-modal connection-modal" ref={connectionModalRef} role="dialog" aria-modal="true" aria-label="LegalServer connection settings" onSubmit={(event) => event.preventDefault()}><div className="modal-heading"><div><h4>LegalServer Connection</h4><p className="modal-subtitle">{legalserverLoading ? "Checking your saved account." : legalserverConnected ? `Connected as ${legalserver.identifier}` : "Ask an administrator to verify your LegalServer account mapping."}</p></div><button className="btn btn-light icon-button" type="button" onClick={() => setConnectionSettingsOpen(false)} title="Close" aria-label="Close"><X size={16} /></button></div>{!legalserverConfigured && <div className="inline-error">LegalServer API credentials are not configured for this environment.</div>}{legalserver?.syncError && legalserver.syncError !== "not_connected" && <div className="inline-error">LegalServer sync: {legalserver.syncError}</div>}{legalserverConfigured && <><p>LegalServer account mappings are managed by an administrator. Contact your administrator to connect or change your account.</p>{legalserverConnected && <div className="button-row"><button className="btn btn-light" type="button" disabled={accountBusy} onClick={handleLegalServerDisconnect}>{accountBusy ? <Loader2 className="spin" size={16} /> : <Unplug size={16} />} Disconnect</button></div>}</>}</form></div>}
         {error && <div className="error-banner alert alert-danger">{error}</div>}
@@ -1694,7 +1715,7 @@ export function App() {
             onLoadTheirs={() => resolveSessionConflict("theirs")}
           />
         )}
-        {draftScreen === "goal" && <DraftGoalPanel goal={draftGoal} onGoalChange={(value) => { setDraftGoal(value); setInstructions(value); setSelectedGoalSuggestionId(""); }} planningMode={planningMode} onPlanningModeChange={setPlanningMode} allowMultiple={allowMultipleDocuments} onAllowMultipleChange={setAllowMultipleDocuments} selectedTemplateId={selectedTemplateId} onTemplateChange={selectDraftTemplate} templates={templates} matter={matter} busy={busy} onMakePlan={() => makeDraftPlan()} goalSuggestions={goalSuggestions} goalSuggestionGuidance={goalSuggestionGuidance} goalSuggestionsBusy={goalSuggestionsBusy} selectedGoalSuggestionId={selectedGoalSuggestionId} onSuggestGoals={suggestDraftGoals} onSelectGoalSuggestion={selectGoalSuggestion} />}
+        {draftScreen === "goal" && <DraftGoalPanel goal={draftGoal} onGoalChange={(value) => { setDraftGoal(value); setInstructions(value); setSelectedGoalSuggestionId(""); }} planningMode={planningMode} onPlanningModeChange={setPlanningMode} allowMultiple={allowMultipleDocuments} onAllowMultipleChange={setAllowMultipleDocuments} selectedTemplateId={selectedTemplateId} onTemplateChange={selectDraftTemplate} templates={templates} matter={matter} busy={busy} onMakePlan={() => makeDraftPlan()} onFillTemplate={() => goToMode("template_fill")} goalSuggestions={goalSuggestions} goalSuggestionGuidance={goalSuggestionGuidance} goalSuggestionsBusy={goalSuggestionsBusy} selectedGoalSuggestionId={selectedGoalSuggestionId} onSuggestGoals={suggestDraftGoals} onSelectGoalSuggestion={selectGoalSuggestion} />}
         {draftScreen === "plan" && <DraftPlanReview plan={draftPlan} templates={templates} matter={matter} session={session} busy={busy} authorProfile={draftAuthorProfile} onAuthorProfileChange={setDraftAuthorProfile} selectedFactIds={selectedFactIds} selectedCuratedFacts={selectedCuratedFacts} onFactChange={setSelectedFactIds} onCuratedChange={setSelectedCuratedFacts} onMatterChange={setMatter} onFactIdsAdded={(ids) => setSelectedFactIds((current) => mergeFactIds(current, ids))} selectedResults={sourceResults} onSelectedResultsChange={setSourceResults} onSessionChange={setSession} candidateIssues={candidateIssues} onIssuesChange={setCandidateIssues} clarifyMissingFactsBeforeDraft={clarifyMissingFactsBeforeDraft} onClarifyMissingFactsBeforeDraftChange={setClarifyMissingFactsBeforeDraft} onPlanChange={setDraftPlan} onRegeneratePlan={regenerateDraftPlan} onContinue={goToQuestionsOrGenerate} />}
         {draftScreen === "questions" && (
           <DraftQuestionsReview
@@ -1792,7 +1813,7 @@ export function App() {
                     onClick={stressTestDraft}
                     title="Have an opponent, a judge, and a coach read this draft"
                   >
-                    {stressTestBusy ? <Loader2 className="spin" size={16} /> : <Swords size={16} />} Stress test
+                    {stressTestBusy ? <Loader2 className="spin" size={16} /> : <Swords size={16} />} Stress test with AI
                   </button>
                   <button
                     className="btn btn-light"
@@ -1800,19 +1821,38 @@ export function App() {
                     disabled={exportBusy}
                     onClick={() => exportDraftDocument(draft)}
                   >
-                    {exportBusy ? <Loader2 className="spin" size={16} /> : <Download size={16} />} {draft.exportFormat === "xlsx" ? "Export workbook" : "Export to Word"}
+                    {exportBusy ? <Loader2 className="spin" size={16} /> : <Download size={16} />} {draft.exportFormat === "xlsx" ? "Export workbook" : "Export draft to Word"} · no AI
                   </button>
+                  {(draft.exportFormat || "docx") === "docx" && (
+                    <button
+                      className="btn btn-light"
+                      type="button"
+                      disabled={exportBusy || documentSave.saving || sessionSave.saving || !sessionInMemory}
+                      onClick={() => setReviewedExport(draft.id)}
+                    >
+                      Review and export…
+                    </button>
+                  )}
                   <button
                     className={`btn btn-primary${draftDirtySinceValidation ? " suggested-next-step" : ""}`}
                     disabled={busy}
                     type="button"
                     onClick={validateDraft}
                   >
-                    {busy ? <Loader2 className="spin" size={16} /> : <CheckCircle2 size={16} />} {validationSummary ? "Recheck" : "Validate"}
+                    {busy ? <Loader2 className="spin" size={16} /> : <CheckCircle2 size={16} />} {validationSummary ? "Recheck" : "Validate"} · repairs may use AI
                   </button>
                 </div>
               )}
             </div>
+            {draft && reviewedExport === draft.id && (
+              <ReviewedExportDialog
+                saveToLegalServer={saveReviewedToLegalServer}
+                needsSave={workspace.unsavedDraftIds.includes(draft.id) || sessionDirty}
+                conflict={Boolean(workspace.conflict || sessionSave.conflict)}
+                onCancel={closeReviewedExport}
+                onConfirm={() => exportDraftDocument(draft, true)}
+              />
+            )}
             <RevisionPlanModal
               plan={revisionPlan}
               busy={revisionBusy}

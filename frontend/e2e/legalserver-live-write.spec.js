@@ -25,7 +25,7 @@ async function selectCase(page) {
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: caseNumber }).filter({ hasText: clientName });
   await expect(row).toBeVisible();
-  const activate = row.getByRole("button", { name: "Make active" });
+  const activate = row.getByRole("button", { name: "Select case" });
   if (await activate.count()) await activate.click();
   await expect(page.getByRole("button", { name: clientName, exact: true })).toBeVisible();
 }
@@ -87,7 +87,7 @@ test("creates and updates an audit note, then files a generated document with it
 
   const exportResponsePromise = page.waitForResponse((response) => /\/api\/drafts\/\d+\/export\//.test(response.url()));
   const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export to Word", exact: true }).click();
+  await page.getByRole("button", { name: "Export draft to Word · no AI", exact: true }).click();
   const [exportResponse, download] = await Promise.all([exportResponsePromise, downloadPromise]);
   expect(exportResponse.headers()["x-legalserver-delivery"]).toBe("saved");
   expect(exportResponse.headers()["x-legalserver-ai-audit"]).toBe("saved");

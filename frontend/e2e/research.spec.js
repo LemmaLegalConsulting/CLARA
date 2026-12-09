@@ -16,7 +16,7 @@ async function search(page, query) {
   const box = page.getByRole("textbox", { name: /Search the corpus/ });
   await box.fill(query);
   const answered = page.waitForResponse((response) => /\/research\/search\/$/.test(new URL(response.url()).pathname) && response.request().method() === "POST");
-  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: /^Search (with|without) AI$/ }).click();
   const response = await answered;
   expect(response.status()).toBe(200);
   return response.json();

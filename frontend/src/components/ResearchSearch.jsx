@@ -106,26 +106,28 @@ export function ResearchSearch({ matter, onOpenSource }) {
   const chips = activeFilterChips(state, payload?.facets || [], payload?.filters);
   const paging = pageOffsets(payload?.total || 0, payload?.limit || PAGE_SIZE, payload?.offset || 0);
   const learnedReady = status?.expansion?.distributional?.available;
+  const requestsAi = state.aiRerank || state.aiSynthesis;
   const aiAvailable = status?.ai?.available;
 
   return (
     <div className="research-search">
       <form className="research-search-form" onSubmit={submit}>
-        <label className="field">
-          <span>Search the corpus</span>
+        <div className="field">
+          <label htmlFor="corpus-query">Search the corpus</label>
           <div className="research-search-input">
             <input
               className="form-control"
+              id="corpus-query"
+              aria-describedby="corpus-query-help"
               value={draft}
-              placeholder='"notice to leave the premises", R.C. 5321.04, court:cleveland'
               onChange={(event) => setDraft(event.target.value)}
             />
             <button className="btn btn-primary" type="submit" disabled={busy || !draft.trim()}>
-              {busy ? <Loader2 className="spin" size={16} /> : <Search size={16} />} Search
+              {busy ? <Loader2 className="spin" size={16} /> : <Search size={16} />} {requestsAi ? "Search with AI" : "Search without AI"}
             </button>
           </div>
-        </label>
-        <ul className="research-syntax-help">
+        </div>
+        <ul id="corpus-query-help" className="research-syntax-help">
           {(status?.querySyntax || []).map((item) => (
             <li key={item.example}><code>{item.example}</code> {item.description}</li>
           ))}
@@ -139,7 +141,7 @@ export function ResearchSearch({ matter, onOpenSource }) {
             Search options
             <span className="disclosure-summary">
               {EXPANSION_MODES.find((mode) => mode.id === state.expansion)?.label}
-              {state.aiRerank || state.aiSynthesis ? " · AI on" : " · no AI"}
+              {requestsAi ? " · AI on" : " · no AI"}
             </span>
           </summary>
           <div className="disclosure-body">
@@ -169,8 +171,7 @@ export function ResearchSearch({ matter, onOpenSource }) {
             <fieldset className="research-option-group">
               <legend>Generative AI</legend>
               <p className="field-help">
-                Searching never calls a model. These add a model on top of the results, and every search says
-                whether one ran.
+                With either option on, submitting a search, changing an option or filter, or paging through results requests AI for that page.
               </p>
               <label className="research-option">
                 <input

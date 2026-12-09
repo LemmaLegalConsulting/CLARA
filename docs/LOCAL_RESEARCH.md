@@ -42,7 +42,7 @@ For each promising order, note the rent, the months at issue, what else was wron
 
 ## Follow up when the library has a gap
 
-Even with **AI answer** on, Research searches only the collections available to your office. Once you have a draft, the **Argument Gym** offers a separate web check. Suppose your draft cites a city heating ordinance the library doesn't hold. If your office enables web search and you select the check, the Gym can follow up after its review by searching the web for that ordinance. It screens the question for identifying details before sending it. Turn the check off to keep that review within the library and the case materials you selected.
+The corpus search and research chat use your office’s collections. When enabled, **Search the public web** offers a separate AI-assisted lookup. Choose a general legal topic or enter a supported statute or rule citation. CLARA sends a fixed question and returns links to reviewed sites. Open the original to verify it. The **Argument Gym** can also look up supported citations after reviewing a brief. You can turn off that check for an individual review.
 
 The report shows the question the Gym sent and lists web results separately. The Gym treats those results as its least reliable sources. Follow the link to the city's own publication and check the version in force during the outage. A page describing the heating requirement can help establish the duty. You'll still need evidence for the amount you request. [AI privacy and control](../README.md#ai-privacy-and-control)
 

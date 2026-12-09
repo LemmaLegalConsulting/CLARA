@@ -27,7 +27,7 @@ from apps.matters.models import LegalServerDelivery
 # chatTranscriptTitle. Keep in step with those call sites.
 NOTE_TITLE_PATTERNS = (
     re.compile(r"^AI usage audit\b", re.I),
-    re.compile(r"^AI research:", re.I),
+    re.compile(r"^(AI research|CLARA research without AI):", re.I),
     re.compile(r"^AI triage:", re.I),
     re.compile(r"^Case chat(:|$)", re.I),
 )

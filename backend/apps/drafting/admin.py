@@ -1,9 +1,12 @@
+from uuid import UUID
+
 from django.contrib import admin
 
 from apps.drafting.models import (
     ComponentVersion,
     DocumentComponent,
     DraftDocument,
+    DraftExportReview,
     DraftingSession,
     DraftOperation,
     PackageRelationship,
@@ -52,3 +55,26 @@ class PackageRelationshipAdmin(admin.ModelAdmin):
     list_display = ("id", "source_document", "relationship_type", "target_document", "created_at")
     list_filter = ("relationship_type",)
     search_fields = ("source_document__title", "target_document__title")
+
+
+@admin.register(DraftExportReview)
+class DraftExportReviewAdmin(admin.ModelAdmin):
+    list_display = ("reference", "draft", "reviewer", "draft_revision", "session_revision", "created_at")
+    readonly_fields = ("reference", "draft", "reviewer", "draft_revision", "session_revision", "content_sha256", "created_at")
+    search_fields = ("draft__title", "reviewer__username", "content_sha256")
+
+    def get_search_results(self, request, queryset, search_term):
+        try:
+            reference = UUID(search_term.strip())
+        except ValueError:
+            return super().get_search_results(request, queryset, search_term)
+        return queryset.filter(reference=reference), False
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

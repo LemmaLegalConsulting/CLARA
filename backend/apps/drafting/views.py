@@ -1,4 +1,6 @@
+import hashlib
 import re
+from uuid import uuid4
 
 from django.db import transaction
 from django.http import JsonResponse
@@ -7,7 +9,7 @@ from apps.core.http import api_login_required, json_body, method_not_allowed
 from apps.drafting import operations, opposing_filing
 from apps.drafting.components import component_history, record_sections
 from apps.drafting.generation_jobs import fail_if_stalled, job_to_dict, start_job
-from apps.drafting.models import DraftDocument, DraftingSession, DraftGenerationJob
+from apps.drafting.models import DraftDocument, DraftExportReview, DraftingSession, DraftGenerationJob
 from apps.drafting.operations import operation_to_dict
 from apps.drafting.packages import derive_relationships, package_payload
 from apps.drafting.revisions import (
@@ -15,6 +17,7 @@ from apps.drafting.revisions import (
     check_session_revision,
     checkpoint_session,
     locked_draft_at_revision,
+    parse_revision,
     record_validation,
 )
 from apps.drafting.resume import (
@@ -41,13 +44,16 @@ from apps.drafting.services import (
     regenerate_draft_block,
     template_for_reference,
 )
-from apps.exporting.services import draft_export_filename, export_document
+from apps.exporting.docx_metadata import embed_review_reference
+from apps.exporting.services import _workbook_template_path, draft_export_filename, export_document
 from apps.matters.legalserver_delivery import (
     attach_delivery_headers,
     save_document,
     save_draft_ai_audit,
+    save_reviewed_draft_ai_audit,
     wants_delivery,
 )
+from apps.matters.legalserver_notes import reviewed_ai_audit_case_note
 from apps.matters.models import MatterFact
 from apps.matters.serializers import fact_to_dict, matter_to_dict
 from apps.matters.route_aliases import resolve_matter_route_key
@@ -345,20 +351,20 @@ def draft_plan(request, session_id):
     session, error = _session_or_404(request.user, session_id, with_template=True)
     if error:
         return error
-    if request.method == "GET":
-        return JsonResponse({"plan": session.draft_plan, "session": session_to_dict(session)})
-    body = json_body(request)
-    try:
-        check_session_revision(session, body)
-        if request.method == "PATCH":
-            session = apply_plan_edits(session, body)
-        else:
-            session = create_or_update_plan(session, body)
-    except StaleRevision as stale:
-        return _session_conflict(stale)
-    except ValueError as exc:
-        return JsonResponse({"error": str(exc)}, status=400)
-    return JsonResponse({"plan": session.draft_plan, "session": session_to_dict(session)})
+    if request.method != "GET":
+        body = json_body(request)
+        try:
+            check_session_revision(session, body)
+            if request.method == "PATCH":
+                session = apply_plan_edits(session, body)
+            else:
+                session = create_or_update_plan(session, body)
+        except StaleRevision as stale:
+            return _session_conflict(stale)
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+    data = session_to_dict(session)
+    return JsonResponse({"plan": data["draftPlan"], "session": data})
 
 
 @api_login_required
@@ -691,20 +697,54 @@ def apply_draft_revision(request, draft_id):
 
 @api_login_required
 def export_draft(request, draft_id):
-    if request.method != "GET":
-        return method_not_allowed(["GET"])
+    if request.method not in {"GET", "POST"}:
+        return method_not_allowed(["GET", "POST"])
     draft, error = _draft_or_404(request.user, draft_id, allow_fill=True)
     if error:
         return error
-    if draft.session.mode == "template_fill":
-        # Delivery was recorded by the background fill export; this is a read.
-        return export_document(draft)
+    if request.method == "POST":
+        body = json_body(request)
+        if body.get("reviewed") is not True:
+            return JsonResponse({"error": "Confirm that you reviewed this Word draft before exporting a clean copy."}, status=400)
+        if draft.session.mode == "template_fill" or _workbook_template_path(draft):
+            return JsonResponse({"error": "This review step applies to Word drafts, not filled templates or workbooks."}, status=400)
+        requested = wants_delivery(body, "documents", default=False)
+        try:
+            session_revision = parse_revision(body.get("sessionRevision"))
+            with transaction.atomic():
+                session = DraftingSession.objects.select_for_update().get(pk=draft.session_id)
+                if session.revision != session_revision:
+                    return _session_conflict(StaleRevision(session))
+                draft = locked_draft_at_revision(draft.pk, body)
+                draft.session = session
+                response = export_document(draft, reviewed=True)
+                reference = uuid4()
+                response.content = embed_review_reference(response.content, reference)
+                review = DraftExportReview.objects.create(
+                    draft=draft,
+                    reference=reference,
+                    reviewer=request.user,
+                    draft_revision=draft.revision,
+                    session_revision=session.revision,
+                    content_sha256=hashlib.sha256(response.content).hexdigest(),
+                )
+                # Freeze the note against the same revisions as the Word bytes.
+                # The network write happens only after the transaction closes.
+                note_body = reviewed_ai_audit_case_note(draft, review) if requested else ""
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+        except StaleRevision as exc:
+            return _draft_conflict(exc)
+    else:
+        if draft.session.mode == "template_fill":
+            # Delivery was recorded by the background fill export; this is a read.
+            return export_document(draft)
+        response = export_document(draft)
+        # Existing download links always return the marked review copy.
+        requested = wants_delivery(request.GET.dict(), "documents")
     draft.session.status = "export"
     draft.session.save(update_fields=["status", "updated_at"])
-    response = export_document(draft)
-    # The export is a plain download link, so the opt-out travels as a query
-    # parameter rather than a request body.
-    requested = wants_delivery(request.GET.dict(), "documents")
+    response["Cache-Control"] = "private, no-store"
     if not requested:
         return response
     delivery = save_document(
@@ -715,9 +755,12 @@ def export_draft(request, draft_id):
         content_type=response["Content-Type"],
         title=draft.title or getattr(draft.session.template, "name", "") or f"Draft {draft.id}",
         origin="draft_export",
-        scope_key=f"draft-export:draft:{draft.id}",
+        scope_key=f"{'reviewed' if request.method == 'POST' else 'draft'}-export:draft:{draft.id}",
     )
-    audit_delivery = save_draft_ai_audit(draft, user=request.user)
+    if request.method == "POST":
+        audit_delivery = save_reviewed_draft_ai_audit(draft, user=request.user, review=review, note_body=note_body)
+    else:
+        audit_delivery = save_draft_ai_audit(draft, user=request.user)
     return attach_delivery_headers(response, delivery, audit_delivery=audit_delivery)
 
 

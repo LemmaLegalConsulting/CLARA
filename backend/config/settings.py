@@ -275,6 +275,7 @@ CASE_ACTION_MODEL = os.environ.get("CASE_ACTION_MODEL", OPENAI_MODEL)
 # sent -- never brief text or client facts. The search policy and trust tiers are
 # in content/web-research/trusted-domains.yaml.
 AI_WEB_SEARCH_ENABLED = env_bool("AI_WEB_SEARCH_ENABLED", False)
+AI_RESEARCH_WEB_SEARCH_ENABLED = env_bool("AI_RESEARCH_WEB_SEARCH_ENABLED", False)
 # Blank uses the prompt's default model (on Azure, a deployment name).
 AI_WEB_SEARCH_MODEL = os.environ.get("AI_WEB_SEARCH_MODEL", "")
 # "web_search" is current on OpenAI and Azure; "web_search_preview" for older deployments.

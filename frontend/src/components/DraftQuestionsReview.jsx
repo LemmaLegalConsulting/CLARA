@@ -124,7 +124,7 @@ export function DraftQuestionsReview({ plan, busy, onPlanChange, onBack, onConti
         <div className="button-row step-actions">
           <button className="btn btn-light" type="button" onClick={onBack}>Back to plan</button>
           <button className="btn btn-primary" type="button" disabled={busy || unansweredQuestions.length > 0} onClick={onContinue}>
-            {busy ? <Loader2 className="spin" size={16} /> : <CheckCircle2 size={16} />} Continue to draft
+            {busy ? <Loader2 className="spin" size={16} /> : <CheckCircle2 size={16} />} Continue to draft · may use AI
           </button>
         </div>
       </div>
