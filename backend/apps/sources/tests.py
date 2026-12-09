@@ -478,6 +478,16 @@ class ContentLibraryTreatiseConnectorTests(TestCase):
         self.assertEqual(results[0].metadata["sourceSha256"], "per-file-sha")
         self.assertEqual(results[0].metadata["sourcePath"], "treatises/source/green-book/repairs.pdf")
 
+    @override_settings(AI_DRAFTING_ENABLED=True)
+    def test_unusable_model_order_preserves_deterministic_retrieval_metadata(self):
+        connector = ContentLibraryTreatiseConnector()
+        with patch("apps.sources.connectors.rag.OpenAICompatibleClient") as client:
+            client.return_value.complete.return_value = '{"relevant_chunk_ids": ["unknown"]}'
+            results = connector.search("rent", source_ids=["ohio-statutes"])
+        client.return_value.complete.assert_called_once()
+        self.assertTrue(results)
+        self.assertEqual(results[0].metadata["retrieval"], "hybrid-conceptual")
+
     @override_settings(FRAME_ANCESTORS=["https://app.example.org"])
     def test_content_source_detail_and_pdf_endpoints_use_content_provider_paths(self):
         user = User.objects.create_user(username="viewer", password="password")
@@ -669,6 +679,41 @@ class ResearchViewTests(TestCase):
         )
         ai_client.assert_not_called()
 
+    @override_settings(AI_DRAFTING_ENABLED=True)
+    def test_results_only_skips_models_even_with_rag_matches(self):
+        registry = ConnectorRegistry()
+        registry.register(ContentLibraryTreatiseConnector())
+        with (
+            patch("apps.sources.views.connector_registry", registry),
+            patch("apps.ai.openai_client.OpenAICompatibleClient.__init__", side_effect=AssertionError("unexpected AI client")) as init_client,
+        ):
+            for mode in ("auto", "manual"):
+                with self.subTest(mode=mode):
+                    response = self.client.post(
+                        "/api/research/",
+                        {"query": "rent", "sourceMode": mode, "sourceKinds": ["rag"], "useAi": False},
+                        content_type="application/json",
+                    )
+                    self.assertEqual(response.status_code, 200)
+                    payload = response.json()
+                    self.assertFalse(payload["usedAi"])
+                    self.assertTrue(payload["results"])
+                    self.assertEqual(payload["results"][0]["metadata"]["retrieval"], "hybrid-conceptual")
+            init_client.assert_not_called()
+
+    def test_empty_ai_search_records_a_no_ai_reply(self):
+        with (
+            patch("apps.sources.views.connector_registry.search", return_value=[]),
+            patch("apps.ai.openai_client.OpenAICompatibleClient.complete") as complete,
+        ):
+            response = self.client.post(
+                "/api/research/", {"query": "no matches", "useAi": True}, content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(response.json()["usedAi"])
+            self.assertFalse(self.client.get("/api/research/").json()["messages"][-1]["usedAi"])
+            complete.assert_not_called()
+
     def test_research_with_ai_returns_answer_from_retrieved_sources(self):
         registry = SimpleNamespace(search=lambda *args, **kwargs: [self.result])
         fake_client = SimpleNamespace(complete=lambda **kwargs: "Yes, based on Housing guide.")
@@ -806,7 +851,7 @@ class AugmentedSearchTests(TestCase):
 
         class FakeRegistry:
             def search(self, query, **kwargs):
-                calls.append({"query": query, "source_ids": kwargs.get("source_ids"), "kinds": kwargs.get("kinds")})
+                calls.append(kwargs)
                 if len(calls) == 1:
                     return [
                         SourceResult(
@@ -839,9 +884,11 @@ class AugmentedSearchTests(TestCase):
             source_ids=["ohio-cases"],
             kinds=["local_cases"],
             max_rounds=2,
+            allow_ai_rerank=False,
         )
 
         self.assertTrue(payload["augmentation"]["expanded"])
+        self.assertTrue(all(call["allow_ai_rerank"] is False for call in calls))
         self.assertIn("ohio-statutes", payload["selected_source_ids"])
         self.assertEqual(len(payload["results"]), 3)
         self.assertLessEqual(len(payload["augmentation"]["rounds"]), 5)

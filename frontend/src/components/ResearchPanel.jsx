@@ -26,6 +26,7 @@ import { caseCount, jurisdictionFacets, narrowResults, selectionAfterNarrowing }
 import LegalServerSaveToggle from "./LegalServerSaveToggle.jsx";
 import { saveDefault } from "./legalServerSave.js";
 import { LibraryBrowser } from "./LibraryBrowser.jsx";
+import { researchSpeaker } from "./researchSearch.js";
 import { ResearchSearch } from "./ResearchSearch.jsx";
 import { CaseFacetBrowser, CitationPreviewModal, MarkdownResponse, SourceBrowserModal, SourceFullViewButton, isCaseLawCitation, isContentLibraryCitation } from "./MarkdownResponse.jsx";
 import { isConflict } from "../api/errors.js";
@@ -103,6 +104,7 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
   const [query, setQuery] = useState("");
   const [lastQuery, setLastQuery] = useState("");
   const [selectedSourceIds, setSelectedSourceIds] = useState([]);
+  const [lastSearchUsedAi, setLastSearchUsedAi] = useState(null);
   const [results, setResults] = useState([]);
   const [sourceDecision, setSourceDecision] = useState(null);
   const [searchAugmentation, setSearchAugmentation] = useState(null);
@@ -250,6 +252,7 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
       if (response.threadId !== undefined) setCurrentThreadId(response.threadId);
       setDelivery(response.legalserver || null);
       setLastQuery(trimmedQuery);
+      setLastSearchUsedAi(response.usedAi ?? null);
       setResults(response.results);
       setSearchAugmentation(response.searchAugmentation || null);
       if (sourceMode === "auto") {
@@ -262,7 +265,7 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
       setSelectedResultIds(response.results.map((result) => result.id));
       onResults(response.results);
       if (useAi && response.answer) {
-        setMessages([...nextMessages, { role: "assistant", content: response.answer, citations: response.results }]);
+        setMessages([...nextMessages, { role: "assistant", content: response.answer, usedAi: response.usedAi, citations: response.results }]);
       }
       setQuery("");
     } catch (err) {
@@ -363,7 +366,7 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
     <div className="panel">
       <PanelHeading
         title="Research"
-        description="Search the corpus without AI, ask a question and get a cited answer, or browse what has been imported."
+        description="Corpus search starts without AI. You can request AI to reorder results, summarize them, or answer a question from connected sources."
       />
       <div className="research-view-tabs" role="tablist" aria-label="Research view">
         <button type="button" role="tab" aria-selected={view === "search"} className={view === "search" ? "selected" : ""} onClick={() => setView("search")}>
@@ -373,7 +376,7 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
           <Bot size={15} /> Ask a question
         </button>
         <button type="button" role="tab" aria-selected={view === "browse"} className={view === "browse" ? "selected" : ""} onClick={() => setView("browse")}>
-          <Library size={15} /> Browse the library
+          <Library size={15} /> Browse the library without AI
         </button>
       </div>
       {view === "search" && <ResearchSearch matter={matter} onOpenSource={openSource} />}
@@ -457,7 +460,7 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
           <div className="research-transcript" aria-label="Research conversation">
             {messages.map((message, index) => (
               <div key={`${message.role}-${index}`} className={`research-message ${message.role}`}>
-                <strong>{message.role === "assistant" ? "AI" : "You"}</strong>
+                <strong>{researchSpeaker(message)}</strong>
                 {message.role === "assistant" ? (
                   <MarkdownResponse content={message.content} citations={message.citations} />
                 ) : <p>{message.content}</p>}
@@ -465,23 +468,25 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
             ))}
           </div>
         )}
+        <div className="research-mode-row">
+          <label className="research-ai-toggle">
+            <input
+              type="checkbox"
+              checked={useAi}
+              disabled={busy}
+              aria-describedby="research-ai-help"
+              onChange={(event) => setUseAi(event.target.checked)}
+            />
+            <span>{useAi ? <Bot size={16} /> : <Database size={16} />} AI answer</span>
+          </label>
+          <small id="research-ai-help">{useAi ? "AI can reorder source matches and write a cited answer." : "Retrieve matching sources without calling AI."}</small>
+        </div>
         <details className="disclosure">
           <summary>
             Search options
-            <span className="disclosure-summary">{useAi ? "AI answer" : "Results only"} · {sourceMode === "auto" ? "auto sources" : sourceMode === "cases" ? "cases only" : "chosen sources"}</span>
+            <span className="disclosure-summary">{useAi ? "AI answer" : "No AI"} · {sourceMode === "auto" ? "auto sources" : sourceMode === "cases" ? "cases only" : "chosen sources"}</span>
           </summary>
           <div className="disclosure-body">
-            <div className="research-mode-row">
-              <label className="research-ai-toggle">
-                <input
-                  type="checkbox"
-                  checked={useAi}
-                  onChange={(event) => setUseAi(event.target.checked)}
-                />
-                <span>{useAi ? <Bot size={16} /> : <Database size={16} />} AI answer</span>
-              </label>
-              <small>{useAi ? "Ask connected sources and get a cited answer." : "Retrieve matching results only."}</small>
-            </div>
             <div className="research-mode-row">
               <label className="research-ai-toggle"><input type="radio" checked={sourceMode === "auto"} onChange={() => setSourceMode("auto")} /><span>Auto sources</span></label>
               {hasCaseLawSource && (
@@ -570,10 +575,13 @@ export function ResearchPanel({ matter, sources, onResults, legalserverSave = nu
         )}
         <button className="btn btn-primary full" type="submit" disabled={busy || historyLoading || !!selectedThreadId || !query.trim()}>
           {busy ? <Loader2 className="spin" size={16} /> : useAi ? <Send size={16} /> : <Search size={16} />}
-          {useAi ? "Ask sources" : "Search sources"}
+          {useAi ? "Ask sources with AI" : "Search sources without AI"}
         </button>
       </form>
       {error && <div className="inline-error">{error}</div>}
+      {lastSearchUsedAi !== null && (
+        <p role="status"><strong>{lastSearchUsedAi ? "AI wrote the answer" : "Searched without AI"}</strong> · {lastQuery}</p>
+      )}
       {results.length > 0 && (
         <CaseFacetBrowser
           key={lastQuery}

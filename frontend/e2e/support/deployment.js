@@ -108,7 +108,7 @@ export async function selectCase(page, { caseNumber, client }) {
   await page.getByRole("button", { name: "Search", exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: caseNumber }).filter({ hasText: client });
   await expect(row).toBeVisible();
-  const activate = row.getByRole("button", { name: "Make active" });
+  const activate = row.getByRole("button", { name: "Select case" });
   if (await activate.count()) await activate.click();
   await expect(page.locator(".topbar-case")).toContainText(caseNumber);
 }

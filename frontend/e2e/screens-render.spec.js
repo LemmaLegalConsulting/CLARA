@@ -177,7 +177,7 @@ test("every screen in the sidebar opens and renders", async ({ page }) => {
   // No case is active until the advocate chooses one; the first row is never
   // chosen for them. Then choose the stub case, as an advocate would.
   await expect(page.locator(".topbar-case")).toHaveCount(0);
-  await page.getByRole("button", { name: "Make active" }).first().click();
+  await page.getByRole("button", { name: "Select case" }).first().click();
   await expect(page.locator(".topbar-case")).toContainText(MATTER.client);
 
   for (const screen of SCREENS) {
@@ -192,7 +192,7 @@ test("the draft workflow steps each render", async ({ page }) => {
   const errors = watchForErrors(page);
   await page.goto("/");
   // With no case, Draft lists saved work and asks for a case; setup needs one.
-  await page.getByRole("button", { name: "Make active" }).first().click();
+  await page.getByRole("button", { name: "Select case" }).first().click();
   await page.locator("nav.mode-list button", { hasText: "Draft" }).click();
 
   const steps = page.locator(".stepper button.step");
@@ -216,7 +216,7 @@ test("the address bar names the screen and the case, and survives a reload", asy
   const errors = watchForErrors(page);
   await page.goto("/");
   await expect(page).toHaveURL(/\/cases$/);
-  await page.getByRole("button", { name: "Make active" }).first().click();
+  await page.getByRole("button", { name: "Select case" }).first().click();
   await expect(page).toHaveURL(/\/cases\/26-0001$/);
 
   await page.locator("nav.mode-list button", { hasText: "Draft" }).click();
@@ -326,6 +326,10 @@ test("a saved document survives a reload without anything being regenerated", as
   await expectScreenRenders(errors, page.locator(".editor-panel"));
   await page.reload();
   await expectScreenRenders(errors, page.locator(".editor-panel"));
+  await page.getByRole("button", { name: "Refine with AI" }).click();
+  const refine = page.getByRole("dialog", { name: "Refine section" });
+  await expect(refine.getByRole("textbox", { name: "Instructions for AI refinement" })).toBeVisible();
+  await refine.getByRole("button", { name: "Cancel" }).click();
   await page.goto("/drafting/26-0001/sessions/184/plan");
   await expectScreenRenders(errors, page.locator("main.workspace .panel").first());
   await expect(page).toHaveURL(/\/sessions\/184\/plan$/);
@@ -529,6 +533,66 @@ test("a fill session on another case, or missing, does not open", async ({ page 
   await expectScreenRenders(errors, page.getByText("This saved work is not available"));
 });
 
+test("corpus search labels the next request and reports an unused AI option", async ({ page }) => {
+  await page.route("**/api/research/search/status/", (route) =>
+    route.fulfill({ json: { ...bodyFor(route.request().url()), ai: { available: true } } }));
+  const requests = [];
+  await page.route("**/api/research/search/", (route) => {
+    const request = route.request().postDataJSON();
+    requests.push([request.aiRerank, request.aiSynthesis]);
+    return route.fulfill({ json: {
+      ...bodyFor(route.request().url()),
+      ai: {
+        rerank: { requested: false, applied: false },
+        synthesis: { requested: request.aiSynthesis, applied: false, reason: "No results to summarize." },
+      },
+    } });
+  });
+  await page.goto("/research/search");
+  await page.getByRole("textbox", { name: "Search the corpus" }).fill("rent");
+  await page.getByRole("button", { name: "Search without AI" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "No AI." })).toBeVisible();
+  await page.getByText("Search options", { exact: false }).first().click();
+  await page.getByRole("checkbox", { name: /Write a cited summary/ }).check();
+  await expect(page.getByRole("button", { name: "Search with AI" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "No AI output was applied" })).toBeVisible();
+  expect(requests).toEqual([[false, false], [false, true]]);
+});
+
+test("research action labels follow the request and the completed reply", async ({ page }) => {
+  await page.goto("/research/search");
+  await expect(page.getByRole("button", { name: "Search without AI" })).toBeVisible();
+  await page.getByRole("tab", { name: "Ask a question" }).click();
+  const ai = page.getByRole("checkbox", { name: "AI answer" });
+  await expect(page.getByRole("button", { name: "Ask sources with AI" })).toBeVisible();
+  await ai.uncheck();
+  await page.getByRole("textbox", { name: "Research question" }).fill("rent");
+  const requests = [];
+  await page.route("**/api/research/", (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { usedAi: false, results: [] } });
+  });
+  await page.getByRole("button", { name: "Search sources without AI" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Searched without AI" })).toContainText("rent");
+  expect(requests.map((request) => request.useAi)).toEqual([false]);
+  await ai.check();
+  await expect(page.getByRole("status").filter({ hasText: "Searched without AI" })).toBeVisible();
+});
+
+test("drafting offers template fill without starting an AI plan", async ({ page }) => {
+  const writes = watchForWrites(page);
+  await page.setViewportSize({ width: 800, height: 750 });
+  await page.goto("/drafting/26-0001/new");
+  await expect(page.getByRole("button", { name: "Make plan · may use AI" })).toBeVisible();
+  const sidebar = await page.locator("aside.sidebar").boundingBox();
+  const workspace = await page.getByRole("main").boundingBox();
+  expect(sidebar.x + sidebar.width).toBeLessThanOrEqual(workspace.x);
+  await page.getByRole("button", { name: "Fill template without AI" }).click();
+  await expect(page).toHaveURL(/\/template-fill\/26-0001$/);
+  await expect(page.getByRole("heading", { name: "Fill template — no AI" })).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
 test("research tabs, threads, and opened decisions have URLs", async ({ page }) => {
   await page.route("**/api/research/**", (route) => {
     const url = new URL(route.request().url());
@@ -621,7 +685,7 @@ test("fill template upload, optional answers, save and DOCX download", async ({ 
     return route.fulfill({ json: { templates: [], sessions: uploaded ? [{ id: 81, title: session.title, updatedAt: "2026-09-25T12:00:00Z" }] : [] } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Make active" }).first().click();
+  await page.getByRole("button", { name: "Select case" }).first().click();
   await page.locator("nav.mode-list button", { hasText: "Fill template" }).click();
   await page.getByLabel("Or upload a DOCX template (up to 15 MB)").setInputFiles({ name: "motion.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: Buffer.from("synthetic upload") });
   await expect(page.getByRole("textbox", { name: "Client", exact: true })).toHaveValue("Sample Client");
