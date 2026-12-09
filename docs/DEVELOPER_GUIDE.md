@@ -286,6 +286,8 @@ its exhibits set aside (`/api/drafting-sessions/<id>/opposing-filing/`). A
 template that requires the filing will not generate without it.
 
 
+For clinic or court forms, follow the [template preflight and rehearsal](TEMPLATE_INTAKE.md).
+
 `ingest_document_templates` converts maintained originals into template packages
 that keep the author's wording:
 
