@@ -16,6 +16,7 @@ from docxcompose.composer import Composer
 from lxml import etree
 from docxtpl import DocxTemplate
 
+from apps.drafting.review_excerpts import facts_for_drafting
 from apps.templates_app.word_templates import (
     block_template_path,
     has_word_template_assets,
@@ -305,9 +306,9 @@ def _current_template_bodies(draft, template):
 
 
 def _selected_facts(session):
-    from apps.matters.models import MatterFact
+    from apps.drafting.source_bindings import selected_matter_facts
 
-    facts = MatterFact.objects.filter(id__in=session.selected_fact_ids)
+    facts = selected_matter_facts(session)
     return [
         {
             "slug": fact.slug,
@@ -386,7 +387,7 @@ def _docx_render_context(draft, section):
         "household": household,
         "author": author,
         "selected_facts": _selected_facts(session),
-        "selected_curated_facts": session.selected_curated_facts,
+        "selected_curated_facts": facts_for_drafting(session.selected_curated_facts, session.matter_id),
         "selected_sources": session.selected_source_results,
         "instructions": session.instructions,
         "fields": fields,

@@ -77,3 +77,31 @@ class CaseChatThreadTests(TestCase):
         self.send("Second chat")
         self.assertEqual(self.client.delete(f"{self.url}?threadId={old}").status_code, 409)
         self.assertTrue(ChatConversation.objects.get(id=old).messages.exists())
+
+    def test_delayed_new_chat_cannot_archive_a_later_thread(self, _reply):
+        old = self.send("First").json()["threadId"]
+        self.assertEqual(self.send("", action="new_thread", threadId=old).status_code, 200)
+        current = self.send("Second").json()["threadId"]
+        for stale in (old, None):
+            self.assertEqual(self.send("", action="new_thread", threadId=stale).status_code, 409)
+        self.assertEqual(self.client.get(self.url).json()["currentThreadId"], current)
+
+    def test_a_reply_finishing_after_archive_cannot_cross_threads(self, reply):
+        old = self.send("First").json()["threadId"]
+        def archive_while_answering(**kwargs):
+            from apps.ai.chat_history import archive_current_conversation
+            archive_current_conversation(user=self.user, kind="case", scope_key=str(self.matter.pk))
+            return REPLY
+        reply.side_effect = archive_while_answering
+        self.assertEqual(self.send("Delayed question", threadId=old).status_code, 409)
+        self.assertEqual(ChatConversation.objects.get(pk=old).messages.count(), 2)
+        self.assertIsNone(self.client.get(self.url).json()["currentThreadId"])
+
+    def test_two_blank_windows_cannot_send_into_an_unseen_conversation(self, reply):
+        first = self.send("First", threadId=None)
+        self.assertEqual(first.status_code, 200)
+        reply.reset_mock()
+        self.assertEqual(self.send("Different start", threadId=None).status_code, 409)
+        self.assertEqual(self.send("/drafts", threadId=None).status_code, 409)
+        reply.assert_not_called()
+        self.assertEqual(len(self.client.get(self.url).json()["messages"]), 2)

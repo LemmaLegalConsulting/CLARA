@@ -110,6 +110,66 @@ class SourceBindingTests(TestCase):
         self.assertEqual(authority.citation, "R.C. 1923.04")
         self.assertEqual(authority.source_kind, "rag")
 
+    def test_composed_excerpt_keeps_its_locator_and_an_edit_loses_original_attribution(self):
+        from apps.drafting.review_excerpts import attest_selection, checksum
+
+        source_text = "A receipt was found."
+        original = "In the file: " + source_text
+        self.matter.raw_payload = {"notes": [{"id": "note-123", "subject": "Original note", "body": original}]}
+        self.matter.save(update_fields=["raw_payload"])
+        self.session.selected_curated_facts = [{
+            "sourceDocumentId": "note-123", "id": "review-excerpt:test", "text": source_text, "title": "Original note", "citation": "Note 3",
+            "category": "case_note", "metadata": {
+                "excerptFormat": "word-window-v1", "excerptChecksum": checksum(source_text), "textChecksum": checksum(original),
+                "startWord": 4, "endWord": 7, "originalSourceKey": "note-123", "privateQuestion": "My strategy",
+            },
+        }]
+        entry = self.session.selected_curated_facts[0]
+        entry["metadata"]["matterId"] = self.matter.pk
+        attest_selection(entry)
+        self.session.save()
+        draft = create_draft(self.session)
+        binding = next(item for item in self._bindings(draft, "facts") if item.source_key == "review-excerpt:test")
+        self.assertEqual(binding.locator["startWord"], 4)
+        self.assertNotIn("privateQuestion", binding.locator)
+        self.assertFalse(binding.verified)
+        authority_inputs = self._bindings(draft, "notice-defense")
+        self.assertIn(entry["id"], {item.source_key for item in authority_inputs})
+        self.session.selected_curated_facts[0]["text"] = "The receipt is missing."
+        self.session.save()
+        changed = create_draft(self.session)
+        bindings = self._bindings(changed, "facts")
+        edited = next(item for item in bindings if item.source_key == "review-excerpt:test")
+        self.assertEqual((edited.excerpt, edited.locator, edited.support_type),
+                         ("The receipt is missing.", {}, "inference"))
+        self.assertIn("Attorney-edited drafting material", edited.component_version.body)
+        self.assertNotIn("[Note 3]", edited.component_version.body)
+        binding.refresh_from_db()
+        self.assertEqual(binding.excerpt, source_text)
+
+    def test_applied_passage_locator_is_allowlisted_and_labels_are_bounded(self):
+        from apps.drafting.source_bindings import bind_review_passages
+
+        draft = create_draft(self.session)
+        version = draft.components.get(stable_key="facts").current_version
+        passage = {
+            "id": "S1-chunk-1", "role": "legal_authority", "sourceKey": "source", "text": "Quoted law.",
+            "sourceKind": "cases", "title": "X" * 600, "citation": "Y" * 600, "documentId": "d",
+            "startWord": 1, "endWord": 2, "textChecksum": "hash1", "excerptChecksum": "hash2",
+            "provenance": {"privateQuestion": "Private", "sourcePath": "/srv/Private/material", "selectedExcerpt": {
+                "open": {"kind": "caselaw", "decisionId": 10, "ocrChunkId": 12, "query": "Private"},
+                "pages": [2], "privateQuestion": "Private",
+            }},
+        }
+        bind_review_passages(version, "synthetic-run", [passage])
+        binding = version.source_bindings.get(source_key="source")
+        self.assertEqual(len(binding.label), 500)
+        self.assertEqual(len(binding.citation), 500)
+        self.assertEqual(binding.locator["selectedExcerpt"], {
+            "open": {"kind": "caselaw", "decisionId": 10, "ocrChunkId": 12}, "pages": [2],
+        })
+        self.assertNotIn("Private", str(binding.locator))
+
     def test_a_regenerated_component_binds_sources_to_its_new_version(self):
         draft = create_draft(self.session)
 
@@ -120,6 +180,20 @@ class SourceBindingTests(TestCase):
         versions = list(component.versions.order_by("sequence"))
         self.assertEqual(len(versions), 2)
         self.assertTrue(all(version.source_bindings.exists() for version in versions))
+
+    def test_regenerated_fact_binding_uses_the_model_input_snapshot(self):
+        draft = create_draft(self.session)
+        original = self.fact.text
+
+        def regenerate(*, section, context, instruction):
+            self.assertEqual(context.selected_facts[0].text, original)
+            MatterFact.objects.filter(pk=self.fact.pk).update(text="Corrected after this call started.")
+            return "Updated statement of facts."
+
+        with patch.object(drafting_ai, "regenerate_section", side_effect=regenerate):
+            regenerate_draft_block(draft, "facts")
+        (binding,) = self._bindings(draft, "facts")
+        self.assertEqual(binding.excerpt, original)
 
     def test_bindings_are_not_duplicated_when_generation_runs_again(self):
         draft = create_draft(self.session)

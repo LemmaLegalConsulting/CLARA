@@ -7,6 +7,7 @@ from django.http import JsonResponse
 
 from apps.core.http import api_login_required, json_body, method_not_allowed
 from apps.drafting import operations, opposing_filing
+from apps.drafting.review_excerpts import ExcerptChanged
 from apps.drafting.components import component_history, record_sections
 from apps.drafting.generation_jobs import fail_if_stalled, job_to_dict, start_job
 from apps.drafting.models import DraftDocument, DraftExportReview, DraftingSession, DraftGenerationJob
@@ -361,6 +362,8 @@ def draft_plan(request, session_id):
                 session = create_or_update_plan(session, body)
         except StaleRevision as stale:
             return _session_conflict(stale)
+        except ExcerptChanged as exc:
+            return JsonResponse({"error": str(exc)}, status=409)
         except ValueError as exc:
             return JsonResponse({"error": str(exc)}, status=400)
     data = session_to_dict(session)
@@ -592,12 +595,15 @@ def draft_operations(request, draft_id):
                 "operations": [
                     operation_to_dict(operation)
                     for operation in draft.operations.select_related("target_component", "requested_by")
+                    if operations.visible_to(operation, request.user)
                 ]
             }
         )
 
     body = json_body(request)
     try:
+        if isinstance(body.get("payload"), dict) and "paragraphReview" in body["payload"]:
+            raise operations.OperationError("A paragraph review must originate in case chat.")
         operation = operations.propose(
             draft,
             body.get("operationType", ""),
@@ -627,17 +633,19 @@ def draft_operation_decision(request, draft_id, operation_id):
     if error:
         return error
     operation = draft.operations.filter(id=operation_id).first()
-    if not operation:
+    if not operation or ("paragraphReview" in operation.payload and operation.requested_by_id != request.user.pk):
         return JsonResponse({"error": "Operation not found"}, status=404)
     body = json_body(request)
     decision = body.get("decision")
     try:
         if decision == "apply":
-            operations.apply(operation)
+            operations.apply(operation, reviewer=request.user)
         elif decision == "reject":
-            operations.reject(operation, body.get("note", ""))
+            operations.reject(operation, body.get("note", ""), reviewer=request.user)
         else:
             return JsonResponse({"error": "Decision must be 'apply' or 'reject'."}, status=400)
+    except operations.StaleProposal as exc:
+        return JsonResponse({"error": str(exc), "conflict": "proposal"}, status=409)
     except operations.OperationError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     operation.refresh_from_db()
@@ -652,7 +660,10 @@ def regenerate_block(request, draft_id, block_key):
     draft, error = _draft_or_404(request.user, draft_id)
     if error:
         return error
-    draft = regenerate_draft_block(draft, block_key, json_body(request).get("instruction", ""))
+    try:
+        draft = regenerate_draft_block(draft, block_key, json_body(request).get("instruction", ""))
+    except ExcerptChanged as exc:
+        return JsonResponse({"error": str(exc)}, status=409)
     return JsonResponse({"draft": draft_to_dict(draft)})
 
 

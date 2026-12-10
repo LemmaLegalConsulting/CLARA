@@ -155,6 +155,8 @@ class PromptCatalogTests(TestCase):
                 "case_chat.document_summary",
                 "case_chat.document_set_summary",
                 "case_chat.suggest_actions",
+                "case_chat.paragraph_review",
+                "case_chat.check_paragraph_edit",
                 "case_chat.reply",
                 "caselaw.search_keywords",
                 "caselaw.metadata_extract",

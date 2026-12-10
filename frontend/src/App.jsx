@@ -34,6 +34,7 @@ import { AdviceLetterPanel } from "./components/AdviceLetterPanel.jsx";
 import { ArgumentGymPanel } from "./components/ArgumentGymPanel.jsx";
 import { AuthorProfile } from "./components/AuthorProfile.jsx";
 import { ChangePassword } from "./components/ChangePassword.jsx";
+import { selectionFromSearch, selectionSearch } from "./state/paragraphReview.js";
 import { CaseChat } from "./components/CaseChat.jsx";
 import { CasePreviewModal } from "./components/CasePreviewModal.jsx";
 import { ReviewedExportDialog } from "./components/ReviewedExportDialog.jsx";
@@ -1584,13 +1585,20 @@ export function App() {
         {view === "triage" && !routeAssessmentMissing && <TriagePanel matter={matter} rubrics={triageRubrics} selectedRubricId={selectedTriageRubricId} onSelectRubric={setSelectedTriageRubricId} assessment={shownAssessment} history={triageHistory} assessmentHref={(id) => paths.triageAssessment(matter?.routeCaseKey || route.caseKey, id)} onOpenAssessment={(id) => navigate(paths.triageAssessment(matter?.routeCaseKey || route.caseKey, id))} busy={busy} manualCaseBusy={manualCaseBusy} onRunTriage={runTriage} onCreateManualCase={handleCreateManualCase} legalserverSave={boot?.legalserverSave} legalserverDelivery={triageDelivery} />}
         {view === "case_chat" && (
           <CaseChat
+            key={`${matter?.id}-${route.threadId || "current"}`}
+            onDraftChanged={(saved) => dispatchWorkspace(workspace.unsavedDraftIds.includes(saved.id)
+              ? { type: "documentConflict", draft: saved } : { type: "documentUpdated", draft: saved })}
+            selection={selectionFromSearch(location.search)}
+            onSelectionChange={(target) => navigate(location.pathname + (target ? selectionSearch(target) : ""), { replace: true, state: null })}
+            draftHref={(target) => paths.draft(matter?.routeCaseKey || route.caseKey, target.sessionId, target.draftId)}
             matter={matter}
             onAction={handleCaseAction}
             legalserverSave={boot?.legalserverSave}
             threadId={route.threadId}
-            onThreadChange={(id) => {
+            initialReviewOptions={location.state?.paragraphOptions}
+            onThreadChange={(id, target = null, paragraphOptions = null) => {
               const caseKey = matter?.routeCaseKey || route.caseKey;
-              navigate(id ? paths.chatThread(caseKey, id) : paths.chat(caseKey));
+              navigate((id ? paths.chatThread(caseKey, id) : paths.chat(caseKey)) + (target ? selectionSearch(target) : ""), { state: { paragraphOptions } });
             }}
           />
         )}
@@ -1739,6 +1747,12 @@ export function App() {
               busy={busy}
               onChange={(sections, plainText, editorState) => dispatchWorkspace({ type: "documentPatched", patch: { sections, plainText, editorState } })}
               onPersist={() => saveDraftDocument(draft)}
+              onAskClara={async (key, index) => {
+                const saved = workspace.unsavedDraftIds.includes(draft.id) ? await saveDraftDocument(draft) : draft;
+                if (!saved) return;
+                const target = { draftId: saved.id, revision: saved.revision, key, index };
+                navigate(paths.chat(matter.routeCaseKey || route.caseKey) + selectionSearch(target));
+              }}
               onRegenerateBlock={regenerateDraftBlock}
               onFillMissingField={fillMissingField}
             />
