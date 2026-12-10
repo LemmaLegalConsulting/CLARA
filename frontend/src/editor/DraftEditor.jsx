@@ -9,6 +9,7 @@ import { OnChangePlugin } from "@lexical/react/LexicalOnChangePlugin";
 import { RichTextPlugin } from "@lexical/react/LexicalRichTextPlugin";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { useModalDismiss } from "../hooks/useModalDismiss.js";
+import { sectionGenerationStatus } from "./generationStatus.js";
 
 function cleanBody(body = "") {
   return body.replace(/<br\s*\/?>/gi, "\n");
@@ -182,6 +183,7 @@ function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange
   }), [block.body, block.key, blockState]);
 
   const reasons = supportingReasons(block);
+  const generationStatus = sectionGenerationStatus(block);
   const className = [
     "draft-block",
     format.style === "numbered" ? "numbered-block" : "",
@@ -194,8 +196,10 @@ function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange
       <div className="draft-block-header">
         <h4>{block.label}</h4>
         <div className="block-header-actions">
-          {(block.origin === "ai" || block.aiLatitude === "generate" || block.aiFillMode === "constrained_generation") && (
-            <span className="ai-badge" title="AI-generated"><Sparkles size={13} /> AI</span>
+          {generationStatus && (
+            <span className="ai-badge" title={generationStatus.title}>
+              {block.origin === "ai" && <Sparkles size={13} />} {generationStatus.label}
+            </span>
           )}
           {block.aiLatitude === "locked" && (
             <span className="ai-badge locked-badge" title="Maintained template wording. You can still edit it; the AI will not rewrite it.">
@@ -228,9 +232,9 @@ function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange
         <div className="warning-panel block-missing-info">
           {(block.missingInformation || []).map((item, index) => (
             <div key={`${item.question}-${index}`} className="missing-info-item">
-              <strong>{item.question}</strong>
+              <label htmlFor={`${block.key}-answer-${index}`}><strong>{item.question}</strong></label>
               <input className="form-control"
-                placeholder="Answer"
+                id={`${block.key}-answer-${index}`}
                 value={missingAnswers[index] || ""}
                 onChange={(event) => setMissingAnswers((current) => ({ ...current, [index]: event.target.value }))}
               />
@@ -255,7 +259,6 @@ function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange
         <div className="block-editor-shell">
           <RichTextPlugin
             contentEditable={<ContentEditable className="block-editor-input" />}
-            placeholder={<div className="block-editor-placeholder">Start this section...</div>}
             ErrorBoundary={LexicalErrorBoundary}
           />
         </div>
@@ -309,10 +312,10 @@ function RefineModal({ block, disabled, onClose, onSubmit }) {
           <h4>Refine {block.label}</h4>
           <button className="btn btn-light icon-button" type="button" onClick={onClose} title="Close" aria-label="Close"><X size={16} /></button>
         </div>
-        <textarea className="form-control"
+        <label htmlFor="refine-section-instruction">Refinement instructions</label>
+        <textarea id="refine-section-instruction" className="form-control"
           value={instruction}
           onChange={(event) => setInstruction(event.target.value)}
-          placeholder="Example: Make this more concise and focus on the pending rental assistance application."
         />
         <div className="button-row step-actions">
           <button className="btn btn-light" type="button" onClick={onClose}>Cancel</button>
@@ -340,12 +343,13 @@ function MissingFieldModal({ placeholder, disabled, onClose, onSubmit }) {
           <h4>Fill in: {placeholder.label}</h4>
           <button className="btn btn-light icon-button" type="button" onClick={onClose} title="Close" aria-label="Close"><X size={16} /></button>
         </div>
+        <label htmlFor="missing-field-value">{placeholder.label}</label>
         <input
+          id="missing-field-value"
           className="form-control"
           autoFocus
           value={value}
           onChange={(event) => setValue(event.target.value)}
-          placeholder={`Enter ${placeholder.label.toLowerCase()}`}
           onKeyDown={(event) => {
             if (event.key === "Enter" && value.trim()) onSubmit(placeholder.label, value.trim());
           }}

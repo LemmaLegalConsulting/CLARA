@@ -193,3 +193,17 @@ The existing case-folder inventory remains available, but CLE's use of SharePoin
 for case-document content is not confirmed in this repository. Connecting those
 bytes to case-context selection (#45) is deferred until that workflow is confirmed.
 OCR/full-text corpus coverage (#60) is a separate workstream.
+## Draft generation provenance
+
+Draft sections record `origin` and, when AI was requested, `aiGeneration.status`.
+Only a nonempty successful model response records AI origin and `succeeded`.
+Provider failures and empty responses raise a safe generation error; background
+jobs report failure, and refinement returns HTTP 502 without replacing text,
+editor state, or component history. Provider error details are not returned to
+the browser. With AI disabled, initial assembly remains deterministic and records
+`disabled` with template origin; AI refinement is rejected.
+
+The editor displays an AI-generated badge only for AI origin with a recorded
+successful call. Older sections without that success record say "AI use
+unverified" instead of inferring generation from template configuration.
+Historical text and version records are not rewritten by this change.

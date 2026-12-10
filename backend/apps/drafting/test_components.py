@@ -1,4 +1,6 @@
 import json
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.test import TestCase
@@ -81,7 +83,10 @@ class DocumentComponentTests(TestCase):
 
         self.assertEqual(sections_from_components(draft), draft.sections)
 
-    def test_regenerating_a_block_versions_only_that_component(self):
+    @override_settings(AI_DRAFTING_ENABLED=True)
+    @patch("apps.ai.services.OpenAICompatibleClient")
+    def test_regenerating_a_block_versions_only_that_component(self, client):
+        client.return_value = SimpleNamespace(complete=lambda **kwargs: "Revised conditions defense.")
         draft = create_draft(self.session)
         original_body = next(
             section["body"] for section in draft.sections if section["key"] == "habitability"
@@ -158,7 +163,10 @@ class DocumentComponentTests(TestCase):
         self.assertEqual([item["stableKey"] for item in history], ["caption"])
         self.assertEqual(history[0]["versions"][0]["body"], "Older text.")
 
-    def test_component_history_endpoint_exposes_versions_for_review(self):
+    @override_settings(AI_DRAFTING_ENABLED=True)
+    @patch("apps.ai.services.OpenAICompatibleClient")
+    def test_component_history_endpoint_exposes_versions_for_review(self, client):
+        client.return_value = SimpleNamespace(complete=lambda **kwargs: "Revised conditions defense.")
         draft = create_draft(self.session)
         regenerate_draft_block(draft, "habitability", "Tighten the argument.")
         User.objects.create_user("reviewer", password="reviewer-pass")

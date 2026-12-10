@@ -1,4 +1,6 @@
 import json
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.test import TestCase
@@ -157,7 +159,10 @@ class DraftOperationTests(TestCase):
         self.assertEqual(component.current_version.body, original)
         self.assertEqual(component.current_version.origin, "rollback")
 
-    def test_regenerating_a_block_records_an_applied_operation(self):
+    @override_settings(AI_DRAFTING_ENABLED=True)
+    @patch("apps.ai.services.OpenAICompatibleClient")
+    def test_regenerating_a_block_records_an_applied_operation(self, client):
+        client.return_value = SimpleNamespace(complete=lambda **kwargs: "Revised argument from the model.")
         regenerate_draft_block(self.draft, "defenses", "Cite the ledger.")
 
         operation = self.draft.operations.get()

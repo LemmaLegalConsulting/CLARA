@@ -1509,7 +1509,7 @@ def regenerate_draft_block(draft, block_key, instruction=""):
         payload={
             "stableKey": block_key,
             "body": body,
-            "structuredContent": {"origin": "ai", "sourceEditorState": None},
+            "structuredContent": {"origin": "ai", "aiGeneration": {"status": "succeeded"}, "sourceEditorState": None},
         },
         rationale=instruction,
         origin="ai",

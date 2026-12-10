@@ -2,6 +2,7 @@ import re
 
 from django.db import transaction
 from django.http import JsonResponse
+from apps.ai.services import DraftGenerationError
 
 from apps.core.http import api_login_required, json_body, method_not_allowed
 from apps.drafting import operations, opposing_filing
@@ -513,6 +514,8 @@ def generate_draft(request, session_id):
         return error
     try:
         draft = create_draft(session, user=request.user, request=request)
+    except DraftGenerationError as exc:
+        return JsonResponse({"error": str(exc)}, status=502)
     except ValueError as exc:
         return JsonResponse({"error": str(exc)}, status=400)
     return JsonResponse({"draft": draft_to_dict(draft)}, status=201)
@@ -641,7 +644,10 @@ def regenerate_block(request, draft_id, block_key):
     draft, error = _draft_or_404(request.user, draft_id)
     if error:
         return error
-    draft = regenerate_draft_block(draft, block_key, json_body(request).get("instruction", ""))
+    try:
+        draft = regenerate_draft_block(draft, block_key, json_body(request).get("instruction", ""))
+    except DraftGenerationError as exc:
+        return JsonResponse({"error": str(exc)}, status=502)
     return JsonResponse({"draft": draft_to_dict(draft)})
 
 

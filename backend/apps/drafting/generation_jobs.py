@@ -13,6 +13,7 @@ import threading
 from django.conf import settings
 from django.db import IntegrityError, close_old_connections, transaction
 from django.utils import timezone
+from apps.ai.services import DraftGenerationError
 
 from apps.drafting.models import DraftGenerationJob, DraftingSession
 
@@ -51,7 +52,7 @@ def _execute(job, *, user):
     job.save(update_fields=["status", "started_at"])
     try:
         drafts = create_drafts_from_plan(job.session, user=user, request=None)
-    except ValueError as error:
+    except (ValueError, DraftGenerationError) as error:
         job.status = DraftGenerationJob.FAILED
         job.error = str(error)
     except Exception as error:  # noqa: BLE001 - recorded for the advocate, logged for us

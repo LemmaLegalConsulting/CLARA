@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 
 from django.conf import settings
 from jinja2 import ChainableUndefined
+from openai import OpenAIError
 
 from apps.ai.openai_client import OpenAIBackendError, OpenAICompatibleClient
 from apps.ai.prompt_catalog import render_prompt
@@ -17,6 +18,10 @@ from apps.templates_app.template_variables import (
     template_field_values,
 )
 from apps.templates_app.jinja_filters import TEMPLATE_HELPERS_GUIDE, listify, template_environment
+
+
+class DraftGenerationError(OpenAIBackendError):
+    """A safe, user-facing generation failure; never provider error details."""
 
 
 @dataclass
@@ -183,6 +188,11 @@ class ConstrainedDraftingService:
             index += 1
         return "\n".join(lines) if lines else "No facts selected for this section."
 
+    @staticmethod
+    def ai_drafting_enabled():
+        config = SourceConfiguration.effective_settings("openai", {"enabled": settings.AI_DRAFTING_ENABLED})
+        return str(config.get("enabled", "")).lower() not in {"0", "false", "no", "off"}
+
     def generate_constrained_section(
         self,
         *,
@@ -193,10 +203,8 @@ class ConstrainedDraftingService:
         section_kind="section",
         block_instructions=(),
     ):
-        ai_config = SourceConfiguration.effective_settings("openai", {"enabled": settings.AI_DRAFTING_ENABLED})
-        if str(ai_config.get("enabled", "")).lower() in {"0", "false", "no", "off"}:
-            return fallback
-        client = self.llm_client or OpenAICompatibleClient()
+        if not self.ai_drafting_enabled():
+            raise DraftGenerationError("AI drafting is turned off. Turn it on before requesting AI text.")
         sources = "\n".join(
             f"- {source.get('title') or source.get('citation')}: {source.get('snippet', '')}"
             for source in context.selected_sources
@@ -226,15 +234,19 @@ class ConstrainedDraftingService:
             responding_to=responding_to_prompt(getattr(context, "responding_to", None)),
         )
         try:
+            client = self.llm_client or OpenAICompatibleClient()
             generated = self.normalize_generated_text(client.complete(
                 system=prompt.system,
                 user=prompt.user,
                 model=prompt.default_model,
                 reasoning_level=prompt.default_reasoning_level,
             ))
-            return self._without_duplicate_heading(generated, label)
-        except OpenAIBackendError:
-            return fallback
+        except (OpenAIBackendError, OpenAIError):
+            raise DraftGenerationError("AI generation failed. Please try again.") from None
+        body = self._without_duplicate_heading(generated, label)
+        if not body.strip():
+            raise DraftGenerationError("AI returned no usable text. Please try again.")
+        return body
 
     def regenerate_section(self, *, section, context, instruction=""):
         fallback = section.get("body", "")
@@ -273,9 +285,12 @@ class ConstrainedDraftingService:
         selected_facts = context.selected_facts
         selected_sources = context.selected_sources
         sections = []
+        ai_enabled = None
         for block in context.template.blocks.all():
             if block.key not in selected_block_keys and not block.required:
                 continue
+            if block.ai_fill_mode == "constrained_generation" and ai_enabled is None:
+                ai_enabled = self.ai_drafting_enabled()
             prepared_body, _conversion = convert_text(
                 block.body, f"{block.key}_template"
             )
@@ -297,7 +312,7 @@ class ConstrainedDraftingService:
                     template_text=template_text,
                     section_kind="facts",
                     block_instructions=getattr(block, "ai_instructions", None) or (),
-                )
+                ) if ai_enabled else evidence_fallback
             elif block.block_type == "facts" and not (block.body or "").strip():
                 # A facts section the template leaves empty is filled from the
                 # case's facts. One with the author's own wording keeps it: a
@@ -313,13 +328,14 @@ class ConstrainedDraftingService:
                     template_text=fallback,
                     section_kind=block.block_type,
                     block_instructions=getattr(block, "ai_instructions", None) or (),
-                )
+                ) if ai_enabled else fallback
             elif has_template_tokens:
                 body = self.render_template_body(block.body, context)
             else:
                 body = block.body
             section_sources = list(block.supporting_sources)
-            if block.ai_fill_mode == "constrained_generation":
+            generated_by_ai = block.ai_fill_mode == "constrained_generation" and ai_enabled
+            if generated_by_ai:
                 section_sources.extend(selected_sources)
             if block.block_type == "facts":
                 section_sources.extend(
@@ -333,7 +349,9 @@ class ConstrainedDraftingService:
                 "sources": section_sources,
                 "blockType": block.block_type,
                 "aiFillMode": block.ai_fill_mode,
-                "origin": "ai" if block.ai_fill_mode == "constrained_generation" else "template",
+                "origin": "ai" if generated_by_ai else "template",
+                **({"aiGeneration": {"status": "succeeded" if generated_by_ai else "disabled"}}
+                   if block.ai_fill_mode == "constrained_generation" else {}),
                 # What the template produced, so export can tell a section
                 # nobody touched (render the formatted Word original) from one
                 # a reviewer or the model rewrote (render the new text).

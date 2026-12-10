@@ -5,9 +5,11 @@ every save, so the template a document was generated from cannot live there.
 """
 
 import json
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from apps.drafting.models import DraftDocument, DraftingSession
 from apps.drafting.services import create_drafts_from_plan, create_or_update_plan, regenerate_draft_block
@@ -76,7 +78,10 @@ class DraftTemplateIdentityTests(TestCase):
         second.refresh_from_db()
         self.assertEqual(_draft_template(second), self.template_b)
 
-    def test_block_regeneration_does_not_change_the_export_template(self):
+    @override_settings(AI_DRAFTING_ENABLED=True)
+    @patch("apps.ai.services.OpenAICompatibleClient")
+    def test_block_regeneration_does_not_change_the_export_template(self, client):
+        client.return_value = SimpleNamespace(complete=lambda **kwargs: "Revised motion body.")
         _session, drafts = self._two_document_drafts()
         second = drafts[-1]
         regenerate_draft_block(second, second.sections[0]["key"], "tighten this")
