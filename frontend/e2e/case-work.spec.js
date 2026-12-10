@@ -58,7 +58,7 @@ test.describe("case chat", () => {
     await openScreen(page, "Chat");
     await page.getByRole("button", { name: "New chat", exact: true }).click();
 
-    const composer = page.getByPlaceholder("Ask about documents, case posture, parties, or drafting strategy");
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
     await composer.fill("What did the gas company inspection find about the heat?");
     const answered = page.waitForResponse(
       (response) => /\/chat\/$/.test(new URL(response.url()).pathname) && response.request().method() === "POST",
@@ -80,7 +80,7 @@ test.describe("case chat", () => {
     await selectCase(page, HEAT_CASE);
     await openScreen(page, "Chat");
     await page.getByRole("button", { name: "New chat", exact: true }).click();
-    const composer = page.getByPlaceholder("Ask about documents, case posture, parties, or drafting strategy");
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
     await composer.fill("Who is the landlord?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.locator(".chat-message.assistant").last()).toBeVisible({ timeout: modelTimeout });
