@@ -1,0 +1,112 @@
+import copy
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import redeploy_containerapp as release
+
+
+def fixture():
+    config = dict(environment='dev', tenant_id='test-tenant', subscription_id='test-sub',
+                  resource_group='test-rg', app_name='test-dev', registry_name='testacr',
+                  image_repository='app', release_job_name='test-release', expected_database='test_dev',
+                  expected_legalserver_url='https://demo.example.invalid', prompt_catalog_dir='/persistent/prompts',
+                  required_secret_env=['POSTGRES_PASSWORD', 'DJANGO_SECRET_KEY', 'LEGALSERVER_API_TOKEN'],
+                  required_storage_names=['media', 'raw', 'validated', 'published'])
+    env = [{'name': n, 'value': 'false'} for n in release.WRITE_FLAGS]
+    env += [{'name': n, 'value': config[k]} for n,k in [('POSTGRES_DB','expected_database'),('LEGALSERVER_BASE_URL','expected_legalserver_url'),('PROMPT_CATALOG_DIR','prompt_catalog_dir')]]
+    env += [{'name': n, 'secretRef': n.lower().replace('_','-')} for n in config['required_secret_env']]
+    app = dict(name='test-dev', location='test-region', identity={'type':'UserAssigned','userAssignedIdentities':{'/identity/test':{}}}, properties={
+        'environmentId':'/environment/test', 'latestReadyRevisionName':'test-dev--old',
+        'configuration':{'activeRevisionsMode':'Single','ingress':{'fqdn':'test.example.invalid','customDomains':[{'name':'dev.example.invalid','certificateId':'/certificate/test'}]},
+                         'registries':[{'server':'testacr.azurecr.io','identity':'/identity/test'}],
+                         'secrets':[{'name':n.lower().replace('_','-'),'keyVaultUrl':'https://vault.example.invalid/secrets/'+n,'identity':'/identity/test'} for n in config['required_secret_env']]},
+        'template':{'revisionSuffix':'old','containers':[{'name':'app','image':'testacr.azurecr.io/app@sha256:'+'a'*64,'env':env,'resources':{'cpu':1},'volumeMounts':[{'volumeName':'media','mountPath':'/app/media'}],'probes':[{'type':'Startup'}]}],
+                    'volumes':[{'name':n,'storageName':n,'storageType':'AzureFile'} for n in config['required_storage_names']], 'scale':{'minReplicas':1,'maxReplicas':1}}})
+    return config, app
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_image_and_suffix_change_preserves_protected_configuration(self):
+        _, before = fixture()
+        after = copy.deepcopy(before)
+        after['properties']['template']['revisionSuffix'] = 'new'
+        after['properties']['template']['containers'][0]['image'] = 'new-image'
+        self.assertEqual(release.protected_state(before), release.protected_state(after))
+
+    def test_data_secret_setting_and_domain_changes_are_detected(self):
+        _, before = fixture()
+        for mutate in (
+            lambda a: a['properties']['template']['containers'][0]['env'].append({'name':'NEW_SETTING','value':'changed'}),
+            lambda a: a['properties']['configuration']['secrets'][0].update(keyVaultUrl='https://other.example.invalid'),
+            lambda a: a['properties']['template']['volumes'].clear(),
+            lambda a: a['properties']['configuration']['ingress']['customDomains'].clear(),
+            lambda a: a['identity'].update(type='SystemAssigned'),
+            lambda a: a['properties']['template']['scale'].update(minReplicas=0),
+        ):
+            after = copy.deepcopy(before); mutate(after)
+            self.assertNotEqual(release.protected_state(before), release.protected_state(after))
+
+    def test_write_enable_and_wrong_database_are_rejected(self):
+        config, app = fixture(); release.validate_app(app, config)
+        for name in (*release.WRITE_FLAGS, 'POSTGRES_DB', 'LEGALSERVER_BASE_URL'):
+            changed = copy.deepcopy(app)
+            next(e for e in changed['properties']['template']['containers'][0]['env'] if e['name']==name)['value']='unsafe'
+            with self.assertRaises(RuntimeError): release.validate_app(changed, config)
+
+    def test_missing_secret_or_storage_fails(self):
+        config, app = fixture()
+        changed=copy.deepcopy(app); changed['properties']['configuration']['secrets']=[]
+        with self.assertRaises(RuntimeError): release.validate_app(changed, config)
+        changed=copy.deepcopy(app); changed['properties']['template']['volumes']=[]
+        with self.assertRaises(RuntimeError): release.validate_app(changed, config)
+
+    def test_job_never_bootstraps_or_receives_legalserver_token(self):
+        _, app = fixture(); job=release.release_job(app,'candidate')
+        container=job['properties']['template']['containers'][0]
+        self.assertIn('--check',container['args'])
+        self.assertNotIn('bootstrap',str(container['command']))
+        self.assertNotIn('LEGALSERVER_API_TOKEN',[e['name'] for e in container['env']])
+        self.assertNotIn('legalserver-api-token',[s['name'] for s in job['properties']['configuration']['secrets']])
+        self.assertNotIn('--check',release.release_job(app,'candidate',True)['properties']['template']['containers'][0]['args'])
+
+    def test_plan_only_performs_reads_and_records_old_image(self):
+        config, app=fixture(); calls=[]
+        def fake(c,*args):
+            calls.append(args)
+            return {'tenantId':'test-tenant','id':'test-sub'} if args[:2]==('account','show') else app
+        with tempfile.TemporaryDirectory() as t, patch.object(release,'az',side_effect=fake):
+            report=release.deploy(config,'testacr.azurecr.io/app@sha256:'+'b'*64,report_path=Path(t)/'report.json')
+        self.assertEqual(report['status'],'PLAN')
+        self.assertTrue(all('show' in args for args in calls))
+        self.assertEqual(report['previousImage'],app['properties']['template']['containers'][0]['image'])
+
+    def test_failed_migration_check_never_rolls_web(self):
+        config, app=fixture(); calls=[]
+        def fake(c,*args):
+            calls.append(args)
+            if args[:2]==('account','show'): return {'tenantId':'test-tenant','id':'test-sub'}
+            if args[:2]==('containerapp','show'): return app
+            if args[:3]==('containerapp','job','list'): return []
+            if args[:3]==('containerapp','job','start'): return {'name':'test-execution'}
+            if args[:4]==('containerapp','job','execution','show'): return {'properties':{'status':'Failed'}}
+            return {}
+        with tempfile.TemporaryDirectory() as t, patch.object(release,'az',side_effect=fake):
+            with self.assertRaisesRegex(RuntimeError,'web application was not rolled'):
+                release.deploy(config,'testacr.azurecr.io/app@sha256:'+'b'*64,apply=True,report_path=Path(t)/'report.json')
+        self.assertFalse(any(a[:2]==('containerapp','update') for a in calls))
+
+    def test_schema_application_requires_backup_reference(self):
+        config,_=fixture()
+        with self.assertRaisesRegex(RuntimeError,'verified backup reference'):
+            release.deploy(config,'testacr.azurecr.io/app@sha256:'+'b'*64,migrate=True)
+
+    def test_mutable_image_rejected_before_azure_access(self):
+        config,_=fixture()
+        with patch.object(release,'az') as az:
+            with self.assertRaises(RuntimeError): release.deploy(config,'testacr.azurecr.io/app:latest')
+            az.assert_not_called()
+
+
+if __name__=='__main__': unittest.main()
