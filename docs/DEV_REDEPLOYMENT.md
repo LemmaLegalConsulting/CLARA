@@ -72,6 +72,14 @@ fresh app comparison detect common overlap, but this command does not provide a
 cross-session deployment lock or an atomic Azure compare-and-swap transaction.
 Use a serialized operator session or a serialized CI environment.
 
+Azure can return an unchanged secret-reference environment entry with an added
+`value: ""` or `value: null` after an image-only update. The fingerprint treats
+those representations as equivalent only when that entry has a nonempty
+`secretRef`. Empty literal environment values remain significant, changing the
+secret reference is detected, and any nonempty inline value alongside a secret
+reference is rejected. No scale defaults or other configuration values are
+normalized away.
+
 Checkpoints are written atomically with restrictive permissions on Unix and contain
 configuration fingerprints and rollback references rather than raw app settings or
 credentials. A stopped run records the last stage. If a CLI request times out,

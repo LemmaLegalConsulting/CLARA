@@ -35,6 +35,12 @@ def protected_state(app):
     template.pop('revisionSuffix', None)
     for container in template['containers']:
         container.pop('image', None)
+        # Azure may materialize value:"" (or null) beside an unchanged secretRef
+        # during an image-only update. No literal value is configured in either
+        # representation. Preserve empty literal env values and all nonempty data.
+        for entry in container.get('env', []):
+            if entry.get('secretRef') and entry.get('value') in (None, ''):
+                entry.pop('value', None)
     return canonical({'identity': app.get('identity'),
                       'environmentId': app['properties'].get('environmentId'),
                       'configuration': app['properties']['configuration'], 'template': template})
@@ -54,7 +60,7 @@ def validate_app(app, config):
     env = {e['name']: e for e in entries}
     if len(env) != len(entries):
         raise RuntimeError('Duplicate environment names are ambiguous; reconcile before deployment')
-    if any(e.get('value') and (SENSITIVE_ENV.search(e['name']) or e.get('secretRef')) for e in entries):
+    if any(e.get('value') not in (None, '') and (SENSITIVE_ENV.search(e['name']) or e.get('secretRef')) for e in entries):
         raise RuntimeError('Credentials must use secret references, never inline values')
     for name in WRITE_FLAGS:
         if str(env.get(name, {}).get('value', '')).lower() != 'false':

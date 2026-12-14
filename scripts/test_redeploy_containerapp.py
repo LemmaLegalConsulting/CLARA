@@ -41,6 +41,38 @@ class ReleaseTests(unittest.TestCase):
         after['properties']['template']['containers'][0]['image'] = 'new-image'
         self.assertEqual(release.protected_state(before), release.protected_state(after))
 
+    def test_empty_or_null_value_beside_same_secret_reference_is_equivalent(self):
+        _,before=fixture()
+        expected=release.protected_state(before)
+        for value in ('',None):
+            after=copy.deepcopy(before)
+            entry=next(e for e in after['properties']['template']['containers'][0]['env'] if e['name']=='LEGALSERVER_API_TOKEN')
+            entry['value']=value
+            self.assertEqual(expected,release.protected_state(after))
+            # Fingerprinting must not alter the source configuration object.
+            self.assertIn('value',entry)
+
+    def test_empty_literal_environment_value_remains_significant(self):
+        _,before=fixture()
+        before['properties']['template']['containers'][0]['env'].append({'name':'OPTIONAL_LITERAL'})
+        for value in ('',None):
+            after=copy.deepcopy(before)
+            next(e for e in after['properties']['template']['containers'][0]['env'] if e['name']=='OPTIONAL_LITERAL')['value']=value
+            self.assertNotEqual(release.protected_state(before),release.protected_state(after))
+
+    def test_secret_reference_or_nonempty_value_change_is_not_normalized(self):
+        config,before=fixture()
+        after=copy.deepcopy(before)
+        entry=next(e for e in after['properties']['template']['containers'][0]['env'] if e['name']=='LEGALSERVER_API_TOKEN')
+        entry['secretRef']='different-token'
+        self.assertNotEqual(release.protected_state(before),release.protected_state(after))
+        for value in ('synthetic-only',0,False):
+            after=copy.deepcopy(before)
+            entry=next(e for e in after['properties']['template']['containers'][0]['env'] if e['name']=='LEGALSERVER_API_TOKEN')
+            entry['value']=value
+            self.assertNotEqual(release.protected_state(before),release.protected_state(after))
+            with self.assertRaisesRegex(RuntimeError,'inline values'):release.validate_app(after,config)
+
     def test_data_secret_setting_and_domain_changes_are_detected(self):
         _, before = fixture()
         for mutate in (
@@ -190,6 +222,9 @@ class ReleaseTests(unittest.TestCase):
                 self.assertNotIn('--set-env-vars',args)
                 self.assertNotIn('--yaml',args)
                 app['properties']['template']['containers'][0]['image']=args[args.index('--image')+1]
+                # Observed Azure response: unchanged secretRef gains an empty
+                # value field during the image-only update.
+                next(e for e in app['properties']['template']['containers'][0]['env'] if e['name']=='LEGALSERVER_API_TOKEN')['value']=''
                 suffix=args[args.index('--revision-suffix')+1]
                 app['properties']['template']['revisionSuffix']=suffix
                 app['properties']['latestReadyRevisionName']='test-dev--'+suffix
