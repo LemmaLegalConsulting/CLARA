@@ -5,30 +5,52 @@ an existing single-container development app. It does not recreate infrastructur
 initialize the database, seed users or content, rotate secrets, or enable writeback.
 Private target configuration and reports stay outside version control.
 
-Build an explicitly reviewed Git commit using a clean `git archive` build context
-and the existing Dockerfile in Azure Container Registry. Do not build the working
-directory: it may contain credentials, private content or unrelated changes. Resolve
-the resulting image to its immutable `registry/repository@sha256:...` digest. Never
-use `latest` as the release input. The existing main-branch deployment workflow may
+Choose an explicitly reviewed Git commit. The tool's `--commit` mode builds a clean
+`git archive` context with the existing Dockerfile in Azure Container Registry and
+resolves the result to an immutable `registry/repository@sha256:...` digest. It never
+builds the working directory, which may contain credentials, private content or
+unrelated changes. Alternatively, provide an already reviewed immutable image with
+`--image`. Never use `latest` as the release input. The existing main-branch deployment workflow may
 target another deployment; this tool does not repoint it or grant CI access.
 
 The private JSON configuration contains `environment` (`dev`), `tenant_id`,
 `subscription_id`, `resource_group`, `app_name`, `registry_name`, `image_repository`,
 `release_job_name`, `expected_database`, `expected_legalserver_url`,
 `prompt_catalog_dir`, `required_secret_env` (environment variable names whose
-values must be Key Vault references), and `required_storage_names`.
+values must be Key Vault references using an already assigned user-managed
+identity), and `required_storage_names`. Optional `expected_mount_paths` maps
+volume names to their approved container mount paths. The user-managed identity
+already needs registry pull and Key Vault read access; this tool grants no roles.
 
 ```sh
 python3 scripts/redeploy_containerapp.py --config /private/dev-target.json \
   --image REGISTRY.azurecr.io/REPOSITORY@sha256:DIGEST \
   --report /private/release.json
 # After reviewing the plan, repeat with --apply.
+
+# Or build and release an explicit full commit available in this source checkout:
+python3 scripts/redeploy_containerapp.py --config /private/dev-target.json \
+  --commit FULL_40_CHARACTER_REVIEWED_SHA --source /path/to/source-checkout \
+  --report /private/release.json
+# This is read-only. Repeat with --apply to build in ACR and then run the release.
 ```
 
+The checkout must already contain that exact commit. Fetch it explicitly if needed;
+the release tool never switches branches, pulls a moving branch, or initializes
+private submodules. Only files from the reviewed commit enter the ACR build context.
+It rejects tracked runtime/private paths and non-example `.env` files. An untracked
+credential file or an uncommitted edit is excluded even if it exists in the checkout.
+Source release tags use `dev-<full commit>`; release reports record the resolved
+digest because a later build of the same source can resolve different dependency
+versions. Do not confuse pinned source with a byte-identical rebuild.
+
 The plan validates the Azure tenant/subscription, dev database and LegalServer
-endpoint, persistent mounts, prompt catalog and managed-identity Key Vault refs.
+endpoint, actual persistent mounts, prompt catalog and managed-identity Key Vault refs.
 All LegalServer write/default-save flags must already be false. It refuses unsafe
-configuration rather than silently repairing it during a release.
+configuration rather than silently repairing it during a release. Inline credential
+values and duplicate environment names are rejected. Single-revision mode with all
+ingress traffic following the latest revision is required, so a ready candidate
+cannot be mistaken for a release still routing traffic to an old revision.
 
 Applying creates/updates a manual release job using the candidate image and the
 existing app identity/storage configuration. Only Django/database secret refs are
@@ -45,7 +67,20 @@ resources, probes, scale, ingress and domains. The exact new revision must becom
 ready and return HTTP 200 from `/healthz` and `/readyz`. The report records the old
 image/revision for deliberate rollback. A changed database schema may require a
 database restore or corrective migration; rolling back an image alone is not a
-general rollback procedure. Run one release at a time.
+general rollback procedure. Run one release at a time. Job-execution checks and a
+fresh app comparison detect common overlap, but this command does not provide a
+cross-session deployment lock or an atomic Azure compare-and-swap transaction.
+Use a serialized operator session or a serialized CI environment.
+
+Checkpoints are written atomically with restrictive permissions on Unix and contain
+configuration fingerprints and rollback references rather than raw app settings or
+credentials. A stopped run records the last stage. If a CLI request times out,
+inspect the actual job/revision and checkpoint before retrying: Azure may have
+accepted the operation. If a migration job has started, database schema changes may
+already exist even when the web image has not rolled. Reports can be used from
+Windows, but production operator commands are intended for the approved Linux
+Cloud Shell/Python 3.12+ environment; do not repoint a differently signed-in local
+Azure CLI at the subscription.
 
 Afterwards, verify the existing signed-in session, a saved synthetic draft and file
 checksums through the application. Prompt catalog/content updates are separate,

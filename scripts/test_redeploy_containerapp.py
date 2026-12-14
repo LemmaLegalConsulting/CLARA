@@ -1,6 +1,12 @@
 import copy
+import io
+import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,10 +25,10 @@ def fixture():
     env += [{'name': n, 'secretRef': n.lower().replace('_','-')} for n in config['required_secret_env']]
     app = dict(name='test-dev', location='test-region', identity={'type':'UserAssigned','userAssignedIdentities':{'/identity/test':{}}}, properties={
         'environmentId':'/environment/test', 'latestReadyRevisionName':'test-dev--old',
-        'configuration':{'activeRevisionsMode':'Single','ingress':{'fqdn':'test.example.invalid','customDomains':[{'name':'dev.example.invalid','certificateId':'/certificate/test'}]},
+        'configuration':{'activeRevisionsMode':'Single','ingress':{'fqdn':'test.example.invalid','traffic':[{'latestRevision':True,'weight':100}],'customDomains':[{'name':'dev.example.invalid','certificateId':'/certificate/test'}]},
                          'registries':[{'server':'testacr.azurecr.io','identity':'/identity/test'}],
                          'secrets':[{'name':n.lower().replace('_','-'),'keyVaultUrl':'https://vault.example.invalid/secrets/'+n,'identity':'/identity/test'} for n in config['required_secret_env']]},
-        'template':{'revisionSuffix':'old','containers':[{'name':'app','image':'testacr.azurecr.io/app@sha256:'+'a'*64,'env':env,'resources':{'cpu':1},'volumeMounts':[{'volumeName':'media','mountPath':'/app/media'}],'probes':[{'type':'Startup'}]}],
+        'template':{'revisionSuffix':'old','containers':[{'name':'app','image':'testacr.azurecr.io/app@sha256:'+'a'*64,'env':env,'resources':{'cpu':1},'volumeMounts':[{'volumeName':n,'mountPath':'/app/'+n} for n in config['required_storage_names']],'probes':[{'type':'Startup'}]}],
                     'volumes':[{'name':n,'storageName':n,'storageType':'AzureFile'} for n in config['required_storage_names']], 'scale':{'minReplicas':1,'maxReplicas':1}}})
     return config, app
 
@@ -107,6 +113,118 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(release,'az') as az:
             with self.assertRaises(RuntimeError): release.deploy(config,'testacr.azurecr.io/app:latest')
             az.assert_not_called()
+
+    def test_registered_but_unmounted_share_is_rejected(self):
+        config,app=fixture()
+        app['properties']['template']['containers'][0]['volumeMounts'].pop()
+        with self.assertRaisesRegex(RuntimeError,'not mounted'): release.validate_app(app,config)
+
+    def test_fixed_old_revision_traffic_is_rejected(self):
+        config,app=fixture()
+        app['properties']['configuration']['ingress']['traffic']=[{'revisionName':'old','weight':100}]
+        with self.assertRaisesRegex(RuntimeError,'latest revision'): release.validate_app(app,config)
+
+    def test_inline_provider_credentials_and_duplicate_env_are_rejected(self):
+        config,app=fixture()
+        app['properties']['template']['containers'][0]['env'].append({'name':'EXAMPLE_ACCESS_TOKEN','value':'synthetic-only'})
+        with self.assertRaisesRegex(RuntimeError,'inline values'): release.validate_app(app,config)
+        config,app=fixture()
+        app['properties']['template']['containers'][0]['env'].append({'name':'POSTGRES_DB','value':'test_dev'})
+        with self.assertRaisesRegex(RuntimeError,'Duplicate environment'): release.validate_app(app,config)
+
+    def test_report_is_atomic_and_private(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'report.json'
+            release.save_report(path,{'status':'PLAN'})
+            release.save_report(path,{'status':'PASS'})
+            self.assertEqual(json.loads(path.read_text()),{'status':'PASS'})
+            self.assertEqual(list(Path(temp).iterdir()),[path])
+            if os.name!='nt': self.assertEqual(path.stat().st_mode & 0o777,0o600)
+
+    def test_source_archive_rejects_private_data_and_traversal(self):
+        for name in ('../escape','.env','private-content/template.docx','storage/private.txt'):
+            data=io.BytesIO()
+            with zipfile.ZipFile(data,'w') as archive: archive.writestr(name,'synthetic-only')
+            with zipfile.ZipFile(data) as archive:
+                with self.assertRaises(RuntimeError): release.validate_source_archive(archive)
+        data=io.BytesIO()
+        with zipfile.ZipFile(data,'w') as archive:
+            archive.writestr('.env.example','EXAMPLE=')
+            archive.writestr('Dockerfile','FROM example')
+        with zipfile.ZipFile(data) as archive: release.validate_source_archive(archive)
+
+    def test_build_uses_committed_archive_excluding_worktree_credentials(self):
+        config,_=fixture()
+        real_run=subprocess.run
+        with tempfile.TemporaryDirectory() as temp:
+            source=Path(temp)/'repo';source.mkdir()
+            real_run(['git','init',str(source)],capture_output=True,check=True)
+            (source/'Dockerfile').write_text('FROM example.invalid/base\n')
+            real_run(['git','-C',str(source),'add','Dockerfile'],capture_output=True,check=True)
+            real_run(['git','-C',str(source),'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-m','Synthetic fixture'],capture_output=True,check=True)
+            commit=real_run(['git','-C',str(source),'rev-parse','HEAD'],capture_output=True,text=True,check=True).stdout.strip()
+            (source/'.env').write_text('SYNTHETIC_WORKTREE_SECRET=not-real\n')
+            (source/'Dockerfile').write_text('UNCOMMITTED CHANGE')
+            def run(command,**kwargs):
+                if 'acr' in command and 'build' in command:
+                    context=Path(command[command.index('--subscription')-1])
+                    self.assertFalse((context/'.env').exists())
+                    self.assertEqual((context/'Dockerfile').read_text(),'FROM example.invalid/base\n')
+                    return subprocess.CompletedProcess(command,0)
+                return real_run(command,**kwargs)
+            with patch.object(release,'preflight'),patch.object(release.subprocess,'run',side_effect=run),patch.object(release,'az',return_value={'digest':'sha256:'+'b'*64}):
+                image=release.build_image(config,source,commit)
+            self.assertEqual(image,'testacr.azurecr.io/app@sha256:'+'b'*64)
+
+    def test_successful_release_changes_only_image_suffix_and_checks_exact_revision(self):
+        config, app=fixture(); calls=[]
+        candidate='testacr.azurecr.io/app@sha256:'+'b'*64
+        def fake(c,*args):
+            calls.append(args)
+            if args[:2]==('account','show'): return {'tenantId':'test-tenant','id':'test-sub'}
+            if args[:2]==('containerapp','show'): return copy.deepcopy(app)
+            if args[:3]==('containerapp','job','list'): return []
+            if args[:3]==('containerapp','job','start'): return {'name':'test-execution'}
+            if args[:4]==('containerapp','job','execution','show'): return {'properties':{'status':'Succeeded'}}
+            if args[:2]==('containerapp','update'):
+                self.assertNotIn('--set-env-vars',args)
+                self.assertNotIn('--yaml',args)
+                app['properties']['template']['containers'][0]['image']=args[args.index('--image')+1]
+                suffix=args[args.index('--revision-suffix')+1]
+                app['properties']['template']['revisionSuffix']=suffix
+                app['properties']['latestReadyRevisionName']='test-dev--'+suffix
+                return app
+            return {}
+        response=unittest.mock.MagicMock()
+        response.__enter__.return_value.status=200
+        with tempfile.TemporaryDirectory() as t, patch.object(release,'az',side_effect=fake),patch.object(release,'urlopen',return_value=response) as health:
+            report=release.deploy(config,candidate,apply=True,report_path=Path(t)/'report.json')
+        self.assertEqual(report['status'],'PASS')
+        self.assertTrue(report['protectedConfigurationUnchanged'])
+        self.assertEqual(report['readyRevision'],app['properties']['latestReadyRevisionName'])
+        self.assertEqual(health.call_count,2)
+        self.assertEqual(len([c for c in calls if c[:2]==('containerapp','update')]),1)
+
+    def test_unassigned_keyvault_identity_is_rejected(self):
+        config,app=fixture()
+        app['properties']['configuration']['secrets'][0]['identity']='/identity/not-assigned'
+        with self.assertRaisesRegex(RuntimeError,'Key Vault reference missing'): release.validate_app(app,config)
+
+    def test_main_records_stopped_stage_without_exposing_config(self):
+        config,_=fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            config_path=Path(temp)/'private.json';config_path.write_text(json.dumps(config))
+            report_path=Path(temp)/'report.json'
+            def fail(*args,**kwargs):
+                release.save_report(report_path,{'status':'ROLLING','candidateRevision':'test-dev--candidate'})
+                raise RuntimeError('Synthetic rollout failure')
+            argv=['redeploy_containerapp.py','--config',str(config_path),'--image','testacr.azurecr.io/app@sha256:'+'b'*64,'--report',str(report_path),'--apply']
+            with patch.object(sys,'argv',argv),patch.object(release,'deploy',side_effect=fail):
+                with self.assertRaises(SystemExit): release.main()
+            report=json.loads(report_path.read_text())
+            self.assertEqual(report['status'],'STOPPED')
+            self.assertEqual(report['lastStage'],'ROLLING')
+            self.assertNotIn('tenant_id',report)
 
 
 if __name__=='__main__': unittest.main()
