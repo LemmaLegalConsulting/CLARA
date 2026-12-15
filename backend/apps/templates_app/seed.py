@@ -1,3 +1,5 @@
+from django.conf import settings
+
 from apps.templates_app.models import DocumentTemplate, TemplateBlock
 
 
@@ -5,7 +7,18 @@ def write_block(template, block, *, update_existing=False):
     if update_existing:
         TemplateBlock.objects.update_or_create(template=template, key=block["key"], defaults=block)
         return
-    TemplateBlock.objects.get_or_create(template=template, key=block["key"], defaults=block)
+    saved, created = TemplateBlock.objects.get_or_create(template=template, key=block["key"], defaults=block)
+    # Adopt the corrected name/bar variable only in untouched starter signatures.
+    # A prepared or edited template, and every existing draft, keeps its wording.
+    if (
+        not created and block.get("block_type") == "signature"
+        and template.source_kind == "database" and not template.created_from_example
+        and not (template.metadata or {}).get("is_locally_edited")
+        and "{{ advocate_name_and_bar }}" in block["body"]
+        and saved.body == block["body"].replace("{{ advocate_name_and_bar }}", "{{ advocate_name }}")
+    ):
+        saved.body = block["body"]
+        saved.save(update_fields=["body"])
 
 
 def update_template_metadata(template, values, *, update_existing=False):
@@ -21,6 +34,7 @@ def update_template_metadata(template, values, *, update_existing=False):
 
 
 def seed_templates(*, update_existing=False):
+    signature_body = (settings.CONTENT_LIBRARY_DIR / "docx-snippets/_shared/blocks/starter-signature.jinja").read_text(encoding="utf-8").strip()
     answer_defaults = {
         "title": "Answer and Counterclaims",
         "kind": "answer_counterclaims",
@@ -95,7 +109,7 @@ def seed_templates(*, update_existing=False):
             "label": "Signature block",
             "block_type": "signature",
             "order": 100,
-            "body": "{{ advocate_signoff }}\n\n{{ advocate_signature_image }}\n{{ advocate_name }}\n{{ advocate_organization }}\n{{ advocate_address }}\n{{ advocate_phone }}\n{{ advocate_email }}",
+            "body": signature_body,
             "ai_fill_mode": "deterministic",
         },
     ]
@@ -131,7 +145,7 @@ def seed_templates(*, update_existing=False):
             "label": "Signature block",
             "block_type": "signature",
             "order": 90,
-            "body": "{{ advocate_signoff }}\n\n{{ advocate_signature_image }}\n{{ advocate_name }}\n{{ advocate_organization }}\n{{ advocate_address }}\n{{ advocate_phone }}\n{{ advocate_email }}",
+            "body": signature_body,
             "ai_fill_mode": "deterministic",
         },
     ]
@@ -153,7 +167,7 @@ def seed_templates(*, update_existing=False):
         ("Facts", "Facts section to be completed."),
         ("Argument", "Argument section to be completed."),
         ("Prayer for Relief", "Prayer for Relief section to be completed."),
-        ("Signature", "{{ advocate_signoff }}\n\n{{ advocate_signature_image }}\n{{ advocate_name }}\n{{ advocate_organization }}\n{{ advocate_address }}\n{{ advocate_phone }}\n{{ advocate_email }}"),
+        ("Signature", signature_body),
     ]
     for index, (block, body) in enumerate(shell_blocks, start=1):
         block_type = "relief" if block == "Prayer for Relief" else "signature" if block == "Signature" else "argument" if block == "Argument" else block.lower().split()[0]

@@ -61,7 +61,12 @@ class RevisionTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.session.refresh_from_db()
         self.assertEqual(self.session.author_profile, author)
-        body = drafting_ai.render_template_body("{{ advocate_signature_block }}", regeneration_context(self.session))
+        from apps.templates_app.seed import seed_templates
+        from apps.templates_app.models import DocumentTemplate
+        seed_templates()
+        template = DocumentTemplate.objects.get(slug="motion-continuance-cleveland")
+        signature = template.blocks.get(key="motion-signature")
+        body = drafting_ai.render_template_body(signature.body, regeneration_context(self.session, template=template))
         for value in (author["displayName"], author["barNumber"], author["organization"], author["email"]):
             self.assertIn(value, body)
         record_sections(self.draft, [{"key": "signature", "label": "Signature", "body": body, "origin": "template"}], origin="template")

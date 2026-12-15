@@ -7,6 +7,12 @@ They use the same logical layout under `ORGANIZATION_CONTENT_LIBRARY_DIR`
 behind the same layout allows a future SharePoint folder to replace the private
 local provider without changing drafting, triage, or retrieval workflows.
 
+The public starter templates share
+`docx-snippets/_shared/blocks/starter-signature.jinja`. It includes the saved
+advocate name and bar number. Seeding adopts that variable in an exact unchanged
+legacy starter signature only; edited or prepared templates and existing drafts
+are preserved.
+
 ## Layout
 
 ```text
