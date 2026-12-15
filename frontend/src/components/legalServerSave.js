@@ -11,6 +11,7 @@ export const SAVE_KINDS = ["documents", "research", "triage"];
 const FALLBACK_DEFAULTS = { documents: true, research: false, triage: false };
 
 export function saveDefault(bootstrapSave, kind) {
+  if (!bootstrapSave || bootstrapSave.configured === false || bootstrapSave.writesEnabled === false) return false;
   const defaults = (bootstrapSave && bootstrapSave.defaults) || {};
   return kind in defaults ? Boolean(defaults[kind]) : Boolean(FALLBACK_DEFAULTS[kind]);
 }
@@ -19,7 +20,11 @@ export function saveDefault(bootstrapSave, kind) {
 // configured, cannot be written to. Say so instead of offering a checkbox that
 // silently does nothing.
 export function saveAvailability({ bootstrapSave, caseStatus } = {}) {
-  const configured = bootstrapSave ? Boolean(bootstrapSave.configured) : true;
+  if (!bootstrapSave) return { available: false, hint: "Checking whether LegalServer saving is available." };
+  if (bootstrapSave.writesEnabled === false) {
+    return { available: false, hint: "Writing to LegalServer is turned off on this server." };
+  }
+  const configured = Boolean(bootstrapSave.configured);
   if (!configured) {
     return { available: false, hint: "LegalServer is not connected, so nothing can be saved to the case file." };
   }

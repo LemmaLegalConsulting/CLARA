@@ -42,6 +42,35 @@ class RevisionTests(TestCase):
 
     # -- session checkpoints ------------------------------------------------
 
+    def test_checkpoint_author_details_reach_signature_and_word_export(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+        from apps.ai.services import drafting_ai
+        from apps.drafting.components import record_sections
+        from apps.drafting.services import regeneration_context
+        from apps.exporting.services import export_docx
+
+        author = {
+            "displayName": "Synthetic Reviewer", "barNumber": "TEST-ONLY",
+            "organization": "Synthetic Office", "address": "123 Example Street",
+            "email": "reviewer@example.invalid", "signoff": "Respectfully,",
+        }
+        response = self.patch(f"/api/drafting-sessions/{self.session.id}/", {
+            "revision": self.session.revision, "authorProfile": author,
+        })
+        self.assertEqual(response.status_code, 200)
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.author_profile, author)
+        body = drafting_ai.render_template_body("{{ advocate_signature_block }}", regeneration_context(self.session))
+        for value in (author["displayName"], author["barNumber"], author["organization"], author["email"]):
+            self.assertIn(value, body)
+        record_sections(self.draft, [{"key": "signature", "label": "Signature", "body": body, "origin": "template"}], origin="template")
+        exported = export_docx(self.draft)
+        with ZipFile(BytesIO(exported.content)) as package:
+            xml = package.read("word/document.xml").decode()
+        for value in (author["displayName"], author["barNumber"], author["organization"], author["email"]):
+            self.assertIn(value, xml)
+
     def test_checkpoint_saves_choices_and_nothing_else(self):
         revision = self.session.revision
         response = self.patch(

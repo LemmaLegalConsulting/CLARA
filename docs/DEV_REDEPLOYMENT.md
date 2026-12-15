@@ -95,3 +95,9 @@ checksums through the application. Prompt catalog/content updates are separate,
 reviewed publish steps: image replacement deliberately preserves those files.
 Keep automatic managed database backups; take file checkpoints before significant
 changes. Credential backup files must be refreshed deliberately after rotations.
+
+The bootstrap response reports `legalserverSave.writesEnabled` separately from
+the checkbox defaults. A read-only server keeps saving unavailable even if a
+default is on; the UI applies this policy before loading case lists. Drafting
+session checkpoints also save the session's author details, including when those
+are the only edits, so a newly generated signature uses the reviewed profile.

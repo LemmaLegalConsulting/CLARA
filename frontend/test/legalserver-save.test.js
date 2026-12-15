@@ -25,9 +25,19 @@ test("a generated document defaults to being filed, working notes do not", () =>
   assert.equal(saveDefault(boot, "triage"), false);
 });
 
-test("the defaults survive a bootstrap that does not mention them", () => {
-  assert.equal(saveDefault(null, "documents"), true);
+test("saving stays off until the server policy is known", () => {
+  assert.equal(saveDefault(null, "documents"), false);
+  assert.equal(saveAvailability().available, false);
+  assert.equal(saveDefault({ configured: true }, "documents"), true);
   assert.equal(saveDefault({}, "research"), false);
+});
+
+test("a read-only server never offers saving even with an on document default", () => {
+  const boot = { configured: true, writesEnabled: false, defaults: { documents: true } };
+  assert.equal(saveDefault(boot, "documents"), false);
+  assert.equal(saveAvailability({ bootstrapSave: boot }).available, false);
+  assert.match(saveAvailability({ bootstrapSave: boot }).hint, /turned off/);
+  assert.equal(saveDefault({ configured: false, defaults: { documents: true } }, "documents"), false);
 });
 
 test("a server default overrides the built-in one", () => {

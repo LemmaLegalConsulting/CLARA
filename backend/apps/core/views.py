@@ -53,6 +53,7 @@ def bootstrap(_request):
             "sources": sources,
             "legalserverSave": {
                 "configured": legalserver_status["configured"],
+                "writesEnabled": bool(settings.LEGALSERVER_ALLOW_WRITES),
                 "defaults": delivery_defaults(),
             },
         }

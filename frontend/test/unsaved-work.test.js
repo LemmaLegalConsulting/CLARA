@@ -36,9 +36,27 @@ test("a checkpoint names only the workspace's choices", () => {
   const payload = checkpointFromWorkspace({ ...hydrateSavedSession(SESSION), planningMode: "known", selectedTemplateId: "12" });
   assert.deepEqual(payload.selectedTemplateIds, [12]);
   assert.deepEqual(Object.keys(payload).sort(), [
-    "goal", "instructions", "selectedBlockKeys", "selectedCuratedFacts", "selectedFactIds",
+    "authorProfile", "goal", "instructions", "selectedBlockKeys", "selectedCuratedFacts", "selectedFactIds",
     "selectedSourceResults", "selectedTemplateIds", "templateData", "workflowOptions",
   ]);
+});
+
+test("author edits are dirty and survive a checkpoint and reload", () => {
+  const authorProfile = { displayName: "Synthetic Reviewer", organization: "Synthetic Office", barNumber: "TEST-ONLY", address: "123 Example Street", email: "reviewer@example.invalid" };
+  const ws = { ...hydrateSavedSession(SESSION), authorProfile };
+  assert.deepEqual(sessionChanges(SESSION, ws), ["authorProfile"]);
+  const payload = checkpointFromWorkspace(ws);
+  assert.deepEqual(payload.authorProfile, authorProfile);
+  const saved = { ...SESSION, ...payload };
+  assert.deepEqual(hydrateSavedSession(saved).authorProfile, authorProfile);
+  assert.deepEqual(sessionChanges(saved, hydrateSavedSession(saved)), []);
+  assert.deepEqual(sessionChanges(saved, { ...hydrateSavedSession(saved), authorProfile: { ...authorProfile, barNumber: "" } }), ["authorProfile"]);
+});
+
+test("blank restored author fields and key order are not edits", () => {
+  const saved = { ...SESSION, authorProfile: { displayName: "Reviewer", email: "reviewer@example.invalid" } };
+  const ws = { ...hydrateSavedSession(saved), authorProfile: { email: "reviewer@example.invalid", organization: "", preferences: {}, displayName: "Reviewer" } };
+  assert.deepEqual(sessionChanges(saved, ws), []);
 });
 
 test("saved workflow options come back as they were saved", () => {

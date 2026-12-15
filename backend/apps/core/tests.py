@@ -13,6 +13,28 @@ from apps.core.models import AuthorProfile, OrganizationSettings
 from apps.core.views import default_jurisdiction_for_user
 
 
+class BootstrapSavePolicyTests(TestCase):
+    def test_bootstrap_reports_write_gate_even_when_document_default_is_on(self):
+        user = User.objects.create_user(username="save-policy-reviewer")
+        self.client.force_login(user)
+        with (
+            patch("apps.core.views.seed_templates"),
+            patch("apps.core.views.sync_prepared_templates"),
+            patch("apps.core.views.connector_registry.all", return_value=[]),
+            patch("apps.core.views.legalserver_account_status", return_value={"configured": True}),
+        ):
+            for enabled in (False, True):
+                with self.subTest(enabled=enabled), override_settings(
+                    ENABLE_DEMO_MATTERS=False, LEGALSERVER_ALLOW_WRITES=enabled,
+                    LEGALSERVER_SAVE_DOCUMENTS_DEFAULT=True,
+                ):
+                    response = self.client.get("/api/bootstrap/")
+                    self.assertEqual(response.status_code, 200)
+                    policy = response.json()["legalserverSave"]
+                    self.assertIs(policy["writesEnabled"], enabled)
+                    self.assertIs(policy["defaults"]["documents"], True)
+
+
 class AuthViewTests(TestCase):
     def test_manual_login_uses_django_auth_and_stores_graph_token(self):
         User.objects.create_user(username="advocate", password="secret", email="advocate@example.org")

@@ -50,7 +50,7 @@ import { factRecommendationState } from "./components/factReviewState.js";
 import { mergeFactIds } from "./components/factReviewState.js";
 import { LawReview } from "./components/LawReview.jsx";
 import LegalServerSaveToggle from "./components/LegalServerSaveToggle.jsx";
-import { deliveryFromHeaders, saveDefault } from "./components/legalServerSave.js";
+import { deliveryFromHeaders, saveAvailability, saveDefault } from "./components/legalServerSave.js";
 import { saveResponseAsFile } from "./components/downloadFile.js";
 import { PackagePanel } from "./components/PackagePanel.jsx";
 import { ResearchPanel } from "./components/ResearchPanel.jsx";
@@ -186,7 +186,7 @@ export function App() {
   const [stressTestBusy, setStressTestBusy] = useState(false);
   const [triageAssessment, setTriageAssessment] = useState(null);
   const [triageDelivery, setTriageDelivery] = useState(null);
-  const [saveDraftToLegalServer, setSaveDraftToLegalServer] = useState(true);
+  const [saveDraftToLegalServer, setSaveDraftToLegalServer] = useState(false);
   const [draftDelivery, setDraftDelivery] = useState(null);
   const [exportBusy, setExportBusy] = useState(false);
   const [triageHistory, setTriageHistory] = useState([]);
@@ -282,13 +282,14 @@ export function App() {
     setWorkspaceLoading(true);
     try {
       const bootstrap = await api.bootstrap();
+      // Apply write policy even if a later case/integration lookup fails.
+      setBoot(bootstrap);
+      setSaveDraftToLegalServer(saveDefault(bootstrap.legalserverSave, "documents"));
       const [caseResponse, templateResponse, rubricResponse] = await Promise.all([
         api.cases(),
         api.templates(),
         api.triageRubrics(),
       ]);
-      setBoot(bootstrap);
-      setSaveDraftToLegalServer(saveDefault(bootstrap.legalserverSave, "documents"));
       applyCaseResponse(caseResponse);
       setTemplates(templateResponse.templates);
       setTriageRubrics(rubricResponse.rubrics || []);
@@ -615,6 +616,7 @@ export function App() {
   const workspaceSnapshot = {
     draftGoal, instructions, selectedFactIds, selectedCuratedFacts, sourceResults, selectedBlockKeys,
     planningMode, selectedTemplateId, templateData, allowMultipleDocuments, clarifyMissingFactsBeforeDraft,
+    authorProfile: draftAuthorProfile,
   };
   const changedSessionFields = sessionInMemory
     ? sessionChanges(session, workspaceSnapshot, { defaultTemplateId: defaultTemplateIdRef.current })
@@ -918,7 +920,9 @@ export function App() {
     setError("");
     setDraftDelivery(null);
     try {
-      const response = await api.exportDraft(draftDocument.id, { saveToLegalServer: saveDraftToLegalServer });
+      const response = await api.exportDraft(draftDocument.id, {
+        saveToLegalServer: saveDraftToLegalServer && saveAvailability({ bootstrapSave: boot?.legalserverSave }).available,
+      });
       await saveResponseAsFile(response, `draft-${draftDocument.id}.${draftDocument.exportFormat || "docx"}`);
       setDraftDelivery(deliveryFromHeaders(response));
     } catch (err) {
