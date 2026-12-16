@@ -139,7 +139,6 @@ export function CaseSelector({
                 <input className="form-control"
                   value={manualCase.clientName}
                   onChange={(event) => setManualCase((current) => ({ ...current, clientName: event.target.value }))}
-                  placeholder="Client name"
                 />
               </label>
               <label className="field">
@@ -147,15 +146,13 @@ export function CaseSelector({
                 <input className="form-control"
                   value={manualCase.matterType}
                   onChange={(event) => setManualCase((current) => ({ ...current, matterType: event.target.value }))}
-                  placeholder="Eviction, conditions, subsidy..."
                 />
               </label>
               <label className="field">
-                <span>Court or county</span>
+                <span>Court or county (optional)</span>
                 <input className="form-control"
                   value={manualCase.jurisdiction}
                   onChange={(event) => setManualCase((current) => ({ ...current, jurisdiction: event.target.value }))}
-                  placeholder="Optional"
                 />
               </label>
               <label className="field">
@@ -163,7 +160,6 @@ export function CaseSelector({
                 <input className="form-control"
                   value={manualCase.posture}
                   onChange={(event) => setManualCase((current) => ({ ...current, posture: event.target.value }))}
-                  placeholder="Intake, pre-hearing..."
                 />
               </label>
             </div>
@@ -172,9 +168,10 @@ export function CaseSelector({
               <textarea className="form-control"
                 value={manualCase.notes}
                 onChange={(event) => setManualCase((current) => ({ ...current, notes: event.target.value }))}
-                placeholder="Type the facts, timeline, defenses, relief requested, or raw intake notes."
+                aria-describedby="quick-case-notes-help"
                 rows={5}
               />
+              <small id="quick-case-notes-help">Include facts, timeline, defenses, relief requested, or raw intake notes.</small>
             </label>
             <label className="field">
               <span>Case files</span>
