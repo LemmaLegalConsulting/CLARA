@@ -1,3 +1,4 @@
+import json
 import re
 from urllib.parse import quote, urljoin, urlparse
 
@@ -179,6 +180,14 @@ def legalserver_matter_database_id(payload):
 
 
 class LegalServerClient:
+    # A listing must not ask LegalServer to assemble every service, charge,
+    # contact and document on twenty cases. Details are fetched when opened.
+    listing_fields = (
+        "case_number", "case_id", "matter_uuid", "case_title", "client_full_name",
+        "legal_problem_code", "legal_problem_category", "case_disposition",
+        "date_opened", "date_closed", "county_of_dispute", "county_of_residence",
+        "assignments",
+    )
     search_fields = ("case_number", "case_title", "external_id", "first", "last")
     user_search_fields = ("email", "user_email", "user_name", "username", "login")
 
@@ -479,6 +488,40 @@ class LegalServerClient:
             return list(matters_by_id.values())
         payload = self._get(self.matters_path, params=params)
         return self._matter_list_from_payload(payload)
+
+    def search_matters_page(self, *, query="", page_number=1, field_index=0):
+        """One bounded listing request; continuation never hides unscanned pages.
+
+        LegalServer's total_records includes cases the API credential cannot
+        see. Follow its page metadata even when an authorized page is empty.
+        Search fields are OR-ed over successive requests, not five slow calls
+        held inside one web request.
+        """
+        if query and UUID_RE.fullmatch(query.strip()):
+            matter = self.get_matter(query.strip())
+            return ([matter] if matter else []), None
+        fields = (("case_number",) if re.fullmatch(r"\d{2,4}-\d+", query.strip()) else self.search_fields) if query else (None,)
+        if page_number < 1 or not 0 <= field_index < len(fields):
+            raise LegalServerError("Invalid LegalServer case-list continuation; restart the search.")
+        params = self._search_params(limit=20)
+        params["page_number"] = page_number
+        if "/api/v2/" in self.matters_path:
+            params["custom_results"] = json.dumps(self.listing_fields)
+        if query:
+            params[fields[field_index]] = query
+        payload = self._get(self.matters_path, params=params)
+        rows = self._matter_list_from_payload(payload)
+        if isinstance(payload, dict) and "page_number" in payload and int(payload["page_number"]) != page_number:
+            raise LegalServerError("LegalServer did not advance its case-list page; restart the search.")
+        pages = payload.get("total_number_of_pages") if isinstance(payload, dict) else None
+        more_pages = page_number < int(pages) if pages is not None else len(rows) >= 20
+        if more_pages:
+            continuation = {"page_number": page_number + 1, "field_index": field_index}
+        elif field_index + 1 < len(fields):
+            continuation = {"page_number": 1, "field_index": field_index + 1}
+        else:
+            continuation = None
+        return rows, continuation
 
     def _matter_list_from_payload(self, payload):
         if isinstance(payload, list):

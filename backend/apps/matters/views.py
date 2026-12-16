@@ -3,6 +3,7 @@ import mimetypes
 import re
 
 from django.conf import settings
+from django.core import signing
 from django.db.models import prefetch_related_objects
 from django.http import HttpResponse, JsonResponse
 from django.utils.http import content_disposition_header
@@ -108,6 +109,16 @@ def cases(request):
     sort = case_list.normalize_sort(request.GET.get("sort"))
     limit = case_list.normalize_page_size(request.GET.get("limit"))
     offset = case_list.normalize_offset(request.GET.get("offset"))
+    source_cursor = request.GET.get("sourceCursor", "")
+    page_cursor = {"page_number": 1, "field_index": 0}
+    if source_cursor:
+        try:
+            saved_cursor = signing.loads(source_cursor, salt="legalserver-case-list", max_age=3600)
+            if saved_cursor["user"] != request.user.pk or saved_cursor["query"] != query:
+                raise ValueError("Cursor belongs to another search")
+            page_cursor = saved_cursor["position"]
+        except (signing.BadSignature, KeyError, ValueError, TypeError):
+            return JsonResponse({"error": "This case-list continuation expired or is invalid. Restart the search."}, status=400)
 
     legalserver_client = matter_services.LegalServerClient()
     sync = sync_legalserver_matters_for_user(
@@ -116,6 +127,7 @@ def cases(request):
         limit=case_list.SYNC_FETCH_LIMIT,
         restrict_to_user=not bool(query),
         client=legalserver_client,
+        page_cursor=page_cursor,
     )
     if settings.ENABLE_DEMO_MATTERS and not sync.matters:
         seed_matters()
@@ -145,12 +157,18 @@ def cases(request):
         case_list.filter_cases(serialized, status=status, assigned=assigned, problem_code=problem_code),
         sort=sort,
     )
-    page, has_more = case_list.paginate(matched, limit=limit, offset=offset)
+    # A real connector returns one upstream batch. Local filtering/sorting
+    # describes that batch, never a claim about the whole LegalServer database.
+    bounded = callable(getattr(legalserver_client, "search_matters_page", None))
+    page, has_more = (matched, False) if bounded else case_list.paginate(matched, limit=limit, offset=offset)
+    next_source_cursor = signing.dumps({"user": request.user.pk, "query": query, "position": sync.next_cursor}, salt="legalserver-case-list") if sync.next_cursor else ""
     return JsonResponse(
         {
             "cases": page,
             "total": len(matched),
-            "hasMore": has_more,
+            "hasMore": has_more or bool(next_source_cursor),
+            "sourceCursor": next_source_cursor,
+            "sourceComplete": not bool(next_source_cursor) and not bool(sync.error),
             "problemCodes": problem_codes,
             "filters": {
                 "q": query,
@@ -289,6 +307,11 @@ def case_detail(request, matter_id):
     if not matter:
         return JsonResponse({"error": "Case not found or not available to this user"}, status=404)
     if request.method == "GET":
+        if (matter.raw_payload or {}).get("_clara_list_projection"):
+            refreshed = sync_legalserver_matter((matter.raw_payload or {}).get("matter_uuid") or matter_id, user=request.user)
+            if not refreshed:
+                return JsonResponse({"error": "Full LegalServer case details could not be loaded. Retry opening the case."}, status=502)
+            matter = refreshed
         matter = matter.__class__.objects.prefetch_related("facts").get(id=matter.id)
         return JsonResponse({"case": matter_to_dict(matter, include_facts=True)})
     if request.method == "PATCH":

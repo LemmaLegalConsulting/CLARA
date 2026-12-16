@@ -63,6 +63,7 @@ export function CaseSelector({
   // Quick cases are held entirely in this browser's list, so paging through the
   // server's results only applies to the LegalServer tab.
   const showMoreAvailable = caseSource === "legalserver" && Boolean(listMeta?.hasMore);
+  const incomplete = caseSource === "legalserver" && listMeta?.sourceComplete === false;
 
   function updateFilter(key, value) {
     onFiltersChange?.({ ...activeFilters, [key]: value });
@@ -195,7 +196,7 @@ export function CaseSelector({
           <form className="case-search" onSubmit={onSearch}>
             <input className="form-control"
               aria-label="Search LegalServer matters"
-              placeholder="Party, matter, or case ID"
+              aria-describedby="legalserver-search-help"
               value={search}
               onChange={(event) => onSearchChange(event.target.value)}
             />
@@ -217,6 +218,8 @@ export function CaseSelector({
               <RotateCcw size={16} />
             </button>
           </form>
+          <p id="legalserver-search-help" className="muted">Search by party, matter, or case ID. An exact case number is the fastest lookup.</p>
+          {incomplete && <p role="status" className="muted">Only the LegalServer batches loaded so far have been checked. This list is incomplete; filters, sorting, and legal problem choices apply to loaded cases. Continue loading or search for a specific case.</p>}
           {filtersOpen && (
             <div className="case-filter-panel" id="case-filter-panel">
               <label className="field compact-field">
@@ -310,6 +313,8 @@ export function CaseSelector({
                 ? "No LegalServer cases"
                 : syncFailed
                 ? "LegalServer sync failed"
+                : incomplete
+                ? "No matching cases in loaded batches"
                 : filterCount > 0
                 ? "No cases match these filters"
                 : "No matters found"}
@@ -323,6 +328,8 @@ export function CaseSelector({
                 ? "Connect LegalServer to load assigned matters."
                 : syncFailed
                 ? "Open Connections for the LegalServer error, then try the search again."
+                : incomplete
+                ? "More LegalServer cases remain to be checked. Continue loading or search by exact case number."
                 : filterCount > 0
                 ? "Widen the filter to see closed cases, a colleague's caseload, or every legal problem."
                 : "LegalServer did not return matters for this identifier."}
@@ -334,7 +341,7 @@ export function CaseSelector({
         <div className="case-list-more">
           <button className="btn btn-light" type="button" disabled={caseBusy} onClick={onShowMore}>
             {caseBusy ? <Loader2 className="spin" size={16} /> : <ChevronDown size={16} />}
-            {" "}Show {Math.min(20, Math.max(total - visibleCases.length, 0)) || 20} more
+            {" "}{listMeta?.sourceCursor ? (syncFailed ? "Retry loading LegalServer" : "Continue loading LegalServer") : `Show ${Math.min(20, Math.max(total - visibleCases.length, 0)) || 20} more`}
           </button>
         </div>
       )}

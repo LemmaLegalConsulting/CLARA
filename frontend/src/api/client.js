@@ -94,7 +94,7 @@ export const api = {
   // `returnTo` is the page to come back to; the server keeps it beside the
   // OAuth state and accepts only an in-app route.
   startOffice365Login: (returnTo = "") => request(`/auth/office365/start/${returnTo ? `?${new URLSearchParams({ returnTo })}` : ""}`),
-  cases: ({ query = "", status = "", assigned = "", problem = "", sort = "", limit = 0, offset = 0 } = {}) => {
+  cases: ({ query = "", status = "", assigned = "", problem = "", sort = "", limit = 0, offset = 0, sourceCursor = "" } = {}) => {
     const params = new URLSearchParams();
     if (query) params.set("q", query);
     if (status) params.set("status", status);
@@ -103,6 +103,7 @@ export const api = {
     if (sort) params.set("sort", sort);
     if (limit) params.set("limit", String(limit));
     if (offset) params.set("offset", String(offset));
+    if (sourceCursor) params.set("sourceCursor", sourceCursor);
     const search = params.toString();
     return request(`/cases/${search ? `?${search}` : ""}`);
   },

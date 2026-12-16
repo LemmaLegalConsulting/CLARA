@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 
 import { api } from "./api/client.js";
+import { casePageMeta, mergeCasePages } from "./components/casePages.js";
 import { isConflict, retryWhileUnreachable } from "./api/errors.js";
 import { AuthorFields, emptyAuthorProfile } from "./components/AuthorFields.jsx";
 import { AdviceLetterPanel } from "./components/AdviceLetterPanel.jsx";
@@ -306,14 +307,9 @@ export function App() {
     const incoming = caseResponse.cases || [];
     setCases((current) => {
       if (!append) return incoming;
-      const known = new Set(current.map((item) => item.id));
-      return [...current, ...incoming.filter((item) => !known.has(item.id))];
+      return mergeCasePages(current, incoming, caseResponse.filters?.sort);
     });
-    setCaseListMeta({
-      total: caseResponse.total ?? incoming.length,
-      hasMore: Boolean(caseResponse.hasMore),
-      problemCodes: caseResponse.problemCodes || [],
-    });
+    setCaseListMeta((previous) => casePageMeta(previous, caseResponse, append));
     setLegalserver(caseResponse.legalserver || null);
     setLegalserverIdentifier(caseResponse.legalserver?.identifier || caseResponse.legalserver?.suggestedIdentifier || "");
     if (append) return;
@@ -342,6 +338,7 @@ export function App() {
         ...filters,
         limit: CASE_PAGE_SIZE,
         offset: append ? cases.length : 0,
+        sourceCursor: append ? caseListMeta.sourceCursor : "",
       });
       if (caseRequestRef.current !== requestId) return;
       applyCaseResponse(caseResponse, { append });

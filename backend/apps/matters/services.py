@@ -26,6 +26,7 @@ class LegalServerSyncResult:
     configured: bool
     identifier: str = ""
     error: str = ""
+    next_cursor: dict | None = None
 
 
 @dataclass
@@ -54,11 +55,10 @@ def legalserver_id(payload):
     return legalserver_matter_identifier(payload)
 
 
-def upsert_matter_from_legalserver(payload):
+def upsert_matter_from_legalserver(payload, *, partial=False):
     external_id = legalserver_id(payload)
     if not external_id:
         return None
-    defaults = matter_payload_to_defaults(payload)
     known_ids = list(legalserver_matter_identifier_candidates(payload))
     matter = Matter.objects.filter(external_id=external_id).first()
     if not matter:
@@ -66,11 +66,16 @@ def upsert_matter_from_legalserver(payload):
             external_id__in=[known_id for known_id in known_ids if known_id != external_id]
         ).first()
     if matter:
+        # A list projection must not erase previously fetched case details.
+        # Current assignment data replaces the old assignments; it is never
+        # merged element-by-element into an authorization decision.
+        defaults = matter_payload_to_defaults({**(matter.raw_payload or {}), **payload} if partial else payload)
         for field, value in defaults.items():
             setattr(matter, field, value)
         matter.external_id = external_id
         matter.save()
     else:
+        defaults = matter_payload_to_defaults({**payload, "_clara_list_projection": True} if partial else payload)
         matter = Matter.objects.create(external_id=external_id, **defaults)
     sync_matter_route_alias(matter)
     return matter
@@ -411,7 +416,7 @@ def legalserver_account_status(user, *, client=None):
     }
 
 
-def sync_legalserver_matters_for_user(user, *, query="", limit=50, restrict_to_user=True, client=None):
+def sync_legalserver_matters_for_user(user, *, query="", limit=50, restrict_to_user=True, client=None, page_cursor=None):
     client = client or LegalServerClient()
     if not client.configured:
         return LegalServerSyncResult(matters=[], connected=False, configured=False, error="not_configured")
@@ -426,11 +431,16 @@ def sync_legalserver_matters_for_user(user, *, query="", limit=50, restrict_to_u
             identifier=access_profile.identifier,
             error=access_profile.error,
         )
+    paged = page_cursor is not None and callable(getattr(client, "search_matters_page", None))
+    next_cursor = None
     try:
-        payloads = client.search_matters(query=query, user_email="", limit=limit)
+        if paged:
+            payloads, next_cursor = client.search_matters_page(query=query, **page_cursor)
+        else:
+            payloads = client.search_matters(query=query, user_email="", limit=limit)
         if not access_profile.is_superuser:
             payloads = [payload for payload in payloads if payload_matches_legalserver_identifier(payload, access_profile.identifier)]
-        if query and not payloads:
+        if query and not payloads and not paged:
             payload = client.get_matter(query)
             if access_profile.is_superuser:
                 payloads = [payload] if payload else []
@@ -448,9 +458,10 @@ def sync_legalserver_matters_for_user(user, *, query="", limit=50, restrict_to_u
             configured=True,
             identifier=access_profile.identifier,
             error=str(exc) or "request_failed",
+            next_cursor=page_cursor if paged else None,
         )
-    matters = [matter for matter in (upsert_matter_from_legalserver(payload) for payload in payloads) if matter]
-    return LegalServerSyncResult(matters=matters, connected=True, configured=True, identifier=access_profile.identifier)
+    matters = [matter for matter in (upsert_matter_from_legalserver(payload, partial=paged) for payload in payloads) if matter]
+    return LegalServerSyncResult(matters=matters, connected=True, configured=True, identifier=access_profile.identifier, next_cursor=next_cursor)
 
 
 def sync_legalserver_matter(matter_id, *, user=None, client=None):

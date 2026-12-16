@@ -35,9 +35,8 @@ SORT_CHOICES = (SORT_ACTIVITY, SORT_OPENED)
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 200
 
-#: How many matters to pull from LegalServer per request. Filtering, sorting,
-#: and the legal-problem facet all need the whole set the viewer can reach, not
-#: the page being shown, so this has to exceed one screen by a wide margin.
+#: Legacy/non-paged connector ceiling. The live v2 case-list path uses one
+#: projected page of twenty and explicitly reports a continuation instead.
 SYNC_FETCH_LIMIT = 200
 
 
