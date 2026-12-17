@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from docx import Document
-from docxtpl import DocxTemplate
+from docform import DocxTemplate
 
 from apps.ai.prompt_catalog import render_prompt
 from apps.ai.services import GenerationContext

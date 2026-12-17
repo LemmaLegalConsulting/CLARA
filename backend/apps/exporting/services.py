@@ -14,7 +14,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docxcompose.composer import Composer
 from lxml import etree
-from docxtpl import DocxTemplate
+from docform import DocxTemplate
 
 from apps.templates_app.word_templates import (
     block_template_path,

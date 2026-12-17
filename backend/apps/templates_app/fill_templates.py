@@ -7,7 +7,7 @@ import zipfile
 from docx import Document
 from docx.text.paragraph import Paragraph
 from docxcompose.composer import Composer
-from docxtpl import DocxTemplate
+from docform import DocxTemplate
 from jinja2 import nodes
 from jinja2.sandbox import SecurityError
 
