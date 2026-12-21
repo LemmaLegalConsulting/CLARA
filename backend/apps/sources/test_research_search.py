@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 
 import yaml
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.core.content_library import content_path
 from apps.sources.research import engine, snippets
@@ -177,6 +177,15 @@ class QueryParsingTests(SimpleTestCase):
         citation = find_citations("R.C. 5321.04(A)(2)")[0]
         self.assertEqual(citation.normalized, "R.C. 5321.04(A)(2)")
         self.assertIn("5321.04", citation.variants)
+
+    def test_an_administrative_code_rule_is_recognized_in_its_common_spellings(self):
+        for text in ("Ohio Adm.Code 4112-5-07", "Ohio Admin. Code 4112-5-07", "O.A.C. 4112-5-07", "OAC 4112-5-07"):
+            self.assertEqual([c.normalized for c in find_citations(text)], ["Ohio Adm.Code 4112-5-07"], text)
+        self.assertEqual(find_citations("O.A.C. 109:4-3-02(B)")[0].normalized, "Ohio Adm.Code 109:4-3-02")
+
+    def test_the_code_s_own_cross_reference_form_is_a_federal_citation(self):
+        citation = find_citations("as defined in section 12491(a) of title 34")[0]
+        self.assertEqual((citation.kind, citation.normalized, citation.subdivision), ("federal_code", "34 U.S.C. 12491", "(a)"))
 
 
 class SnippetTests(SimpleTestCase):
@@ -461,6 +470,7 @@ class RegressionQueryTests(TestCase):
             self.assertIn(wanted, [item["value"] for item in payload["unmatched"]], message)
 
 
+@override_settings(OPENAI_API_KEY="synthetic-test-key")
 class ResearchSearchApiTests(TestCase):
     """The endpoint, and especially what it says about AI in each state."""
 
@@ -497,6 +507,14 @@ class ResearchSearchApiTests(TestCase):
         self.assertFalse(payload["ai"]["rerank"]["requested"])
         self.assertFalse(payload["ai"]["synthesis"]["requested"])
         self.assertTrue(payload["ai"]["synthesis"]["reason"])
+
+    @override_settings(OPENAI_API_KEY="", AI_DRAFTING_ENABLED=True)
+    def test_missing_provider_credentials_preserve_search_results(self):
+        payload = self.search(query="habitability", aiRerank=True, aiSynthesis=True)
+        self.assertTrue(payload["results"])
+        for operation in ("rerank", "synthesis"):
+            self.assertFalse(payload["ai"][operation]["applied"])
+            self.assertIn("configuration", payload["ai"][operation]["reason"])
 
     def test_a_search_can_be_linked_to(self):
         response = self.client.get("/api/research/search/", {"q": "habitability", "corpus": "statutes"})
@@ -629,6 +647,7 @@ class CountyGroupingTests(SimpleTestCase):
             self.assertEqual(payload["total"], 3, spelling)
 
 
+@override_settings(OPENAI_API_KEY="synthetic-test-key")
 class GetCannotStartGenerativeWorkTests(TestCase):
     """A link is opened by crawlers, prefetchers and whoever it was forwarded to."""
 
@@ -708,6 +727,7 @@ class GetCannotStartGenerativeWorkTests(TestCase):
         self.assertTrue(payload["ai"]["synthesis"]["applied"])
 
 
+@override_settings(OPENAI_API_KEY="synthetic-test-key")
 class RerankHonestyTests(TestCase):
     """"Applied" has to mean a model actually reordered something."""
 

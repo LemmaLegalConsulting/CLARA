@@ -151,6 +151,11 @@ select:focus {
   outline: 0;
 }
 
+.research-chat-form :is(select, textarea, button):focus-visible {
+  outline: 2px solid var(--bux-scarlet-dark-40);
+  outline-offset: 2px;
+}
+
 /* A checkbox or radio rings only on keyboard focus, and the ring follows the
    control's own shape rather than boxing the dot. */
 input[type="checkbox"]:focus,

@@ -1001,3 +1001,16 @@ class SessionTemplateDataEndpointTests(TestCase):
         self.assertIn("John Tenant", document_xml)
         self.assertIn("Prayer for Relief", document_xml)
         self.assertIn("dismiss the complaint", document_xml)
+
+        # The maintained caption reads case fields. Once edited, both Word
+        # variants must use the saved text, including an intentional deletion.
+        for updated in ("Caption corrected by the advocate.", ""):
+            draft.sections[0].update(templateBody="Caption text.", body=updated)
+            for reviewed in (False, True):
+                with self.subTest(updated=updated, reviewed=reviewed):
+                    with zipfile.ZipFile(BytesIO(export_docx(draft, reviewed=reviewed).content)) as archive:
+                        root = ElementTree.fromstring(archive.read("word/document.xml"))
+                    text = "".join(root.itertext())
+                    self.assertNotIn("John Tenant", text)
+                    if updated:
+                        self.assertIn(updated, text)

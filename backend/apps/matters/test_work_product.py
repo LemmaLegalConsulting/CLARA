@@ -2,7 +2,7 @@ from django.test import TestCase
 
 from apps.matters.document_context import case_materials_payload, get_case_documents
 from apps.matters.models import LegalServerDelivery, Matter
-from apps.matters.work_product import evidence_only
+from apps.matters.work_product import evidence_only, is_work_product_note
 from apps.templates_app.models import DocumentTemplate
 
 
@@ -63,6 +63,10 @@ class WorkProductTests(TestCase):
         self.assertEqual(labelled["Gas_Company_Inspection_Report.pdf"], False)
         self.assertEqual(labelled["E2E Emergency Motion for Heat"], True)
         self.assertEqual(labelled["Client advice letter"], True)
+
+    def test_research_notes_are_work_product_in_both_modes(self):
+        for title in ("AI research: rent", "CLARA research without AI: rent"):
+            self.assertTrue(is_work_product_note({"subject": title}))
 
     def test_a_recorded_delivery_marks_its_document_whatever_it_is_called(self):
         LegalServerDelivery.objects.create(

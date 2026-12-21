@@ -14,12 +14,14 @@ from apps.sources import views as source_views
 from apps.sources import sharepoint_views
 from apps.templates_app import advice_letter_views
 from apps.templates_app import views as template_views
+from apps.templates_app.private_media import private_media
 
 
 admin.site.site_url = settings.FRONTEND_SITE_URL
 AUTH_PREFIX = "api/" + "auth/"
 
 urlpatterns = [
+    path("media/<path:name>", private_media, name="private_media"),
     path("api/template-fill/", fill_views.catalog),
     path("api/template-fill/start/", fill_views.start),
     path("api/template-fill/sessions/<int:session_id>/", fill_views.session_detail),
@@ -103,6 +105,7 @@ urlpatterns = [
     path("api/user-resources/", source_views.user_resources, name="api_user_resources"),
     path("api/research/", source_views.research, name="api_research"),
     path("api/research/search/", research_search_views.research_search, name="api_research_search"),
+    path("api/research/web/", research_search_views.research_web, name="api_research_web"),
     path("api/research/search/status/", research_search_views.research_search_status, name="api_research_search_status"),
     path("api/templates/", template_views.templates, name="api_templates"),
     path("api/templates/from-example/", template_views.template_from_example, name="api_template_from_example"),
@@ -134,6 +137,7 @@ urlpatterns = [
     path("api/drafts/<int:draft_id>/export/", drafting_views.export_draft, name="api_export_draft"),
     path("api/drafts/<int:draft_id>/stress-test/", gym_views.draft_stress_test, name="api_draft_stress_test"),
     path("api/argument-gym/checks/", gym_views.check_catalog_view, name="api_gym_checks"),
+    path("api/argument-gym/checks/defaults/", gym_views.check_defaults_view, name="api_gym_check_defaults"),
     path("api/argument-gym/checklists/", gym_views.checklists, name="api_gym_checklists"),
     path("api/argument-gym/checklists/<int:checklist_id>/", gym_views.checklist_detail, name="api_gym_checklist_detail"),
     path("api/argument-gym/courts/", gym_views.courts, name="api_gym_courts"),

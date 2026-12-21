@@ -1,0 +1,15 @@
+eviction-notice:
+  label: Ohio eviction notices
+  question: What notice does Ohio law require before filing an eviction?
+security-deposits:
+  label: Ohio security deposits
+  question: What does Ohio law require for security deposits?
+landlord-repairs:
+  label: Ohio landlord repair duties
+  question: What repair duties does Ohio law impose on residential landlords?
+federal-housing-notice:
+  label: Federal housing notice rules
+  question: What federal notice requirements apply to covered rental housing?
+disability-accommodations:
+  label: Housing disability accommodations
+  question: What reasonable accommodations does federal fair housing law require?

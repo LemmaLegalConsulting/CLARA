@@ -77,7 +77,7 @@ export function CaseSelector({
 
   return (
     <div className="panel">
-      <PanelHeading title="Cases" description="Pick the matter you want to work on. Everything else on the app works against the case selected here." />
+      <PanelHeading title="Cases" description="Select a case for drafting, template filling, or triage. That selection follows you across tabs until you select another case. You can also open Research to search the corpus without selecting a case." />
       <div className="case-source-row">
         <div className="case-source-toggle" role="radiogroup" aria-label="Case source">
           <label className={caseSource === "legalserver" ? "selected" : ""}>
@@ -190,8 +190,10 @@ export function CaseSelector({
       </div>
       {connected && caseSource === "legalserver" && !legalserverLoading && (
         <>
+          <label htmlFor="case-search-query">Search LegalServer matters by party, matter or case ID</label>
           <form className="case-search" onSubmit={onSearch}>
             <input className="form-control"
+              id="case-search-query"
               aria-label="Search LegalServer matters"
               aria-describedby="legalserver-search-help"
               value={search}
@@ -270,7 +272,7 @@ export function CaseSelector({
               className={`case-card case-card-activatable ${selectedMatterId === item.id ? "selected" : ""}`}
               role="row"
               aria-current={selectedMatterId === item.id ? "true" : undefined}
-              title={selectedMatterId === item.id ? "Active case" : "Make this the active case"}
+              title={selectedMatterId === item.id ? "Selected case" : "Select this case"}
               onClick={() => { if (selectedMatterId !== item.id) onSelect(item.id); }}
             >
               <strong className="case-client" role="cell">{caseTitleFor(item)}</strong>
@@ -280,10 +282,10 @@ export function CaseSelector({
               <span className="case-muted case-activity" role="cell">{activity}</span>
               <span className="case-row-actions" role="cell">
                 {selectedMatterId === item.id ? (
-                  <span className="active-case-indicator"><CheckCircle2 size={15} /> Active</span>
+                  <span className="active-case-indicator"><CheckCircle2 size={15} /> Selected</span>
                 ) : (
                   <button className="btn btn-light case-activate-button" type="button" onClick={(event) => { event.stopPropagation(); onSelect(item.id); }}>
-                    Make active
+                    Select case
                   </button>
                 )}
                 <button

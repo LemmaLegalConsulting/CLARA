@@ -1,0 +1,88 @@
+name: CLE dev release
+on:
+  push:
+    branches: ['feature-cle-release-*']
+  workflow_dispatch:
+    inputs:
+      backup_reference:
+        description: Verified restore point for reviewed migrations (empty checks schema only)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      DJANGO_DEBUG: 'true'
+      LEGALSERVER_ALLOW_WRITES: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.15'
+      - run: pip install -r requirements.txt
+      - name: Upgrade an isolated database from the CLE baseline
+        run: |
+          baseline=$(mktemp -d)
+          git archive 58b4ef7a3ab57f53e40582aa2073ffea7e242a2e | tar -x -C "$baseline"
+          python "$baseline/backend/manage.py" migrate --noinput
+          cp "$baseline/backend/db.sqlite3" backend/db.sqlite3
+          python backend/manage.py migrate --noinput
+          python backend/manage.py migrate --check
+          python backend/manage.py makemigrations --check --dry-run
+      - run: python -m unittest discover -s scripts -p test_redeploy_containerapp.py
+      - run: python manage.py test
+        working-directory: backend
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26.13.0'
+      - working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/feature-cle-release-')
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: cle-dev
+    concurrency:
+      group: cle-dev-release
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy reviewed commit to CLE dev
+        env:
+          TARGET: ${{ secrets.CLE_DEV_TARGET_JSON }}
+          BACKUP: ${{ inputs.backup_reference }}
+        run: |
+          umask 077
+          printf '%s' "$TARGET" > "$RUNNER_TEMP/target.json"
+          jq -e '.app_name == "clara-dev-api" and .resource_group == "rg-clara"
+            and .expected_database == "clara_dev" and .release_job_name == "clara-dev-release"
+            and .expected_legalserver_url == "https://clevelandlegalaid-demo.legalserver.org"' "$RUNNER_TEMP/target.json"
+          args=()
+          if [[ -n "$BACKUP" ]]; then
+            args+=(--migrate --backup-reference "$BACKUP")
+          fi
+          python scripts/redeploy_containerapp.py --config "$RUNNER_TEMP/target.json" \
+            --source . --commit "$GITHUB_SHA" --apply "${args[@]}" \
+            --report "$RUNNER_TEMP/release.json"
+        shell: bash

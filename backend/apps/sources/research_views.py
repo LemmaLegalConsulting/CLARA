@@ -19,17 +19,24 @@ and a silently different one.
 from __future__ import annotations
 
 import json
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.http import JsonResponse
 
 from apps.ai.openai_client import OpenAIBackendError, OpenAICompatibleClient
 from apps.ai.prompt_catalog import PromptRenderError, render_prompt
+from apps.ai.web_search import (
+    WebSearchClient, WebSearchUnavailable, allowed_domains, public_authority_question, web_search_enabled,
+)
+from apps.core.content_library import content_path
 from apps.core.http import api_login_required, json_body, method_not_allowed
 from apps.core.views import default_jurisdiction_for_user
 from apps.matters.services import matter_for_user
+from apps.sources.library import load_manifest
 from apps.sources.ordinances import notice_snippet, pending_notices
 from apps.sources.research import engine, expansion_status
+from apps.sources.research.citations import canonical_public_code_citation
 from apps.sources.research.corpus import CORPORA, CORPUS_LABELS
 from apps.sources.research.expansion import MODES
 from apps.sources.research.facets import FILTER_ONLY_FIELDS, facet_fields
@@ -354,3 +361,67 @@ def research_search_status(request):
             "note": "Search never calls a model. Reranking and synthesis are opt-in per search and are reported in every response.",
         },
     })
+
+
+_MAX_WEB_CITATION_CHARS = 80
+
+
+@api_login_required
+def research_web(request):
+    """Discover public sources, without opening a matter or writing a thread."""
+    if request.method not in {"GET", "POST"}:
+        return method_not_allowed(["GET", "POST"])
+    try:
+        enabled = settings.AI_RESEARCH_WEB_SEARCH_ENABLED and web_search_enabled()
+        domains = allowed_domains(restrict=True) if enabled else []
+    except (ValueError, OSError):
+        domains = []
+    topics = (load_manifest(content_path("web-research", "public-topics.yaml")) or {}) if domains else {}
+    if request.method == "GET":
+        return JsonResponse({
+            "available": bool(domains),
+            "topics": [{"id": key, "label": item["label"]} for key, item in topics.items()],
+            "maxCitationLength": _MAX_WEB_CITATION_CHARS,
+        })
+    if not domains:
+        return JsonResponse({"error": "Public web search is not available."}, status=503)
+
+    body = json_body(request)
+    if set(body) != {"query"} or not isinstance(body["query"], str):
+        return JsonResponse({"error": "Choose a general topic or enter a public statute or rule citation."}, status=400)
+    selection = body["query"].strip()
+    authority = canonical_public_code_citation(selection) if len(selection) <= _MAX_WEB_CITATION_CHARS else ""
+    if selection not in topics and not authority:
+        return JsonResponse({"error": "Choose a general topic or enter only a public statute or rule citation, such as R.C. 5321.04."}, status=400)
+
+    try:
+        # Only a catalogued question or a parsed public citation reaches the provider.
+        query = topics[selection]["question"] if selection in topics else public_authority_question(authority)
+        prompt = render_prompt("research.public_web", allow_database_override=False, question=query)
+        result = WebSearchClient().search(prompt.user.strip(), instructions=prompt.system, restrict=True)
+    except (WebSearchUnavailable, ValueError, ImportError):
+        return JsonResponse({"error": "Public web search could not run. CLARA’s library is still available."}, status=503)
+
+    sources = []
+    # Never display provider prose, query traces, or a citation from an
+    # unlisted host. These are leads, not verified authorities or chat context.
+    for citation in result.citations if result.searches else []:
+        try:
+            url = urlsplit(citation["url"])
+            host = url.hostname or ""
+            if url.scheme != "https" or url.username or url.password or url.port not in (None, 443):
+                continue
+        except ValueError:
+            continue
+        if citation["trustTier"] in {"unlisted", "other_web"} or not any(
+            host == domain or host.endswith(f".{domain}") for domain in domains
+        ):
+            continue
+        sources.append({
+            "url": citation["url"],
+            "title": citation["title"][:240] or host,
+            "trustLabel": citation["trustLabel"],
+        })
+        if len(sources) == 10:
+            break
+    return JsonResponse({"sources": sources})

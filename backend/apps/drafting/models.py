@@ -124,6 +124,18 @@ class DraftDocument(models.Model):
         super().save(*args, **kwargs)
 
 
+class DraftExportReview(models.Model):
+    """The authenticated reviewer and exact clean Word file they approved."""
+
+    draft = models.ForeignKey(DraftDocument, related_name="export_reviews", on_delete=models.CASCADE)
+    reference = models.UUIDField(unique=True, null=True, editable=False)
+    reviewer = models.ForeignKey("auth.User", null=True, on_delete=models.SET_NULL)
+    draft_revision = models.PositiveIntegerField()
+    session_revision = models.PositiveIntegerField()
+    content_sha256 = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class DocumentComponent(models.Model):
     """A durable, individually addressable part of a draft document.
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, Download, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, Download } from "lucide-react";
 
 import { api } from "../api/client";
 import { DraftEditor } from "../editor/DraftEditor.jsx";
@@ -397,7 +397,7 @@ export function AdviceLetterPanel({
     <div className="panel advice-letter-panel">
       <PanelHeading
         title="Client advice letter"
-        description="Pick the sections that fit this tenant. They appear in the letter in the order you choose them, on your organization’s letterhead."
+        description="Pick the sections that fit this tenant. CLARA assembles them in your chosen order without AI. You can request AI separately to refine a section."
       />
 
       {error && <p className="error-text">{error}</p>}
@@ -448,7 +448,7 @@ export function AdviceLetterPanel({
 
       <div className="panel-actions">
         <button type="button" className="btn btn-light" onClick={suggest} disabled={busy}>
-          <Sparkles size={14} /> Suggest sections
+          Suggest sections without AI
         </button>
         {recommendations.length > 0 && (
           <button

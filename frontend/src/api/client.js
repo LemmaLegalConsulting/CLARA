@@ -182,6 +182,8 @@ export const api = {
   // the chat, this one never calls a model unless the payload asks it to, and
   // says in every response whether one ran.
   researchSearch: (payload) => request("/research/search/", { method: "POST", body: JSON.stringify(payload) }),
+  researchWebStatus: () => request("/research/web/"),
+  researchWeb: (query) => request("/research/web/", { method: "POST", body: JSON.stringify({ query }) }),
   researchSearchStatus: () => request("/research/search/status/"),
   createTemplateFromExample: (payload) =>
     request("/templates/from-example/", { method: "POST", body: JSON.stringify(payload) }),
@@ -254,6 +256,10 @@ export const api = {
   exportDraftUrl: (draftId, { saveToLegalServer = true } = {}) =>
     `${API_BASE}/drafts/${draftId}/export/${saveToLegalServer ? "" : "?saveToLegalServer=0"}`,
   exportDraft: (draftId, options = {}) => request(api.exportDraftUrl(draftId, options).replace(API_BASE, "")),
+  exportReviewedDraft: (draftId, { revision, sessionRevision, saveToLegalServer }) =>
+    request(`/drafts/${draftId}/export/`, {
+      method: "POST", body: JSON.stringify({ reviewed: true, revision, sessionRevision, saveToLegalServer }),
+    }),
 
   adviceLetterSections: ({ region = "", letterType = "brief_advice", reviewedOnly = false } = {}) =>
     request(`/advice-letters/sections/?${new URLSearchParams({ region, letterType, reviewedOnly: reviewedOnly ? "1" : "" })}`),
@@ -269,6 +275,9 @@ export const api = {
     return request(`/argument-gym/workspaces/${search ? `?${search}` : ""}`);
   },
   gymChecks: () => request("/argument-gym/checks/"),
+  saveGymCheckDefaults: (enabledChecks) =>
+    request("/argument-gym/checks/defaults/", { method: "PUT", body: JSON.stringify({ enabledChecks }) }),
+  resetGymCheckDefaults: () => request("/argument-gym/checks/defaults/", { method: "DELETE" }),
   gymLegalRules: () => request("/argument-gym/legal-rules/"),
   gymChecklists: () => request("/argument-gym/checklists/"),
   createGymChecklist: (payload) =>

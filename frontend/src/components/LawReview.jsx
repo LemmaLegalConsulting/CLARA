@@ -66,7 +66,7 @@ export function LawReview({ matter, session, onIssuesChange }) {
       />
       <button className="btn btn-primary full" disabled={busy || !matter} onClick={runIssueSelection}>
         {busy ? <Loader2 className="spin" size={16} /> : <Scale size={16} />}
-        Map selected facts and support to legal issues
+        Map selected facts and support to legal issues · no AI
       </button>
       {error && <div className="inline-error">{error}</div>}
       <div className="issue-list">

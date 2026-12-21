@@ -1,5 +1,6 @@
 import json
 import re
+import tempfile
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -160,11 +161,38 @@ class StandalonePipelineTests(TestCase):
         run = gym_run(self.workspace, self.brief)
         self.assertEqual(run.status, GymRun.COMPLETE, run.error)
         challenges = list(run.challenges.all())
-        self.assertGreaterEqual(len(challenges), 3)
+        self.assertGreater(len(challenges), 0)
         self.assertLessEqual(len(challenges), 7)
         self.assertEqual([challenge.ordinal for challenge in challenges], list(range(1, len(challenges) + 1)))
         importances = [challenge.importance for challenge in challenges]
         self.assertEqual(importances, sorted(importances, reverse=True))
+
+    def test_rejected_attacks_are_not_restored_and_are_auditable(self):
+        from apps.argument_gym import pipeline
+        from apps.argument_gym.serializers import run_to_dict
+        original = pipeline._fallback_assessments
+        def reject(attacks):
+            return [{**a, "keep": False, "verdict": "misplaced"} for a in original(attacks)]
+        with patch.object(pipeline, "_fallback_assessments", side_effect=reject):
+            run = gym_run(self.workspace, self.brief)
+        self.assertEqual(run.status, GymRun.COMPLETE, run.error)
+        self.assertEqual(run.challenges.count(), 0)
+        judge = next(stage for stage in run.stage_trace if stage["stage"] == "judge")
+        self.assertTrue(judge["assessments"])
+        self.assertTrue(all(not a["keep"] for a in judge["assessments"]))
+        self.assertEqual(run_to_dict(run)["challenges"], [])
+
+    def test_finding_and_action_are_exposed_in_api(self):
+        from apps.argument_gym.serializers import challenge_to_dict
+        run = gym_run(self.workspace, self.brief)
+        challenge = run.challenges.first()
+        challenge.finding = "The notice element has weak support"
+        challenge.review_action = "verify"
+        challenge.save()
+        challenge.refresh_from_db()
+        payload = challenge_to_dict(challenge)
+        self.assertEqual(payload["finding"], challenge.finding)
+        self.assertEqual(payload["reviewAction"], "verify")
 
     def test_every_challenge_points_at_a_passage_of_the_brief(self):
         run = gym_run(self.workspace, self.brief)
@@ -188,6 +216,7 @@ class StandalonePipelineTests(TestCase):
                 "research",
                 "opponent",
                 "rule_elements",
+                "applicability",
                 "judge",
                 "coach",
                 "assessment",
@@ -471,9 +500,25 @@ class AccessTests(TestCase):
         self.assertEqual(titles, ["Uploaded brief"])
 
 
+
+def use_scratch_storage(test):
+    """Point document storage at a temporary directory for one test.
+
+    An upload stores the original in the configured document store, which in a
+    checkout is private-content/storage; without this every run of the suite
+    leaves its fixture briefs among an advocate's real documents.
+    """
+    scratch = tempfile.TemporaryDirectory()
+    test.addCleanup(scratch.cleanup)
+    storage = override_settings(DOCUMENT_STORAGE_BACKEND="filesystem", DOCUMENT_STORAGE_ROOT=scratch.name)
+    storage.enable()
+    test.addCleanup(storage.disable)
+
+
 @override_settings(ARGUMENT_GYM_BACKGROUND_RUNS=False, AI_DRAFTING_ENABLED=False)
 class UploadApiTests(TestCase):
     def setUp(self):
+        use_scratch_storage(self)
         self.user = User.objects.create_user("advocate", password="secret")
         self.client.force_login(self.user)
         self.workspace = GymWorkspace.objects.create(owner=self.user, title="Uploaded brief")
@@ -900,6 +945,7 @@ class ExhibitUploadTests(TestCase):
     """A filing uploaded with its exhibits is split before anything reads it."""
 
     def setUp(self):
+        use_scratch_storage(self)
         self.user = User.objects.create_user("advocate", password="secret")
         self.client.force_login(self.user)
         self.workspace = GymWorkspace.objects.create(owner=self.user, title="Filing")

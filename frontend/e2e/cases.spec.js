@@ -38,7 +38,7 @@ test.describe("case list", () => {
   test("while a newly active case loads, nothing acts on the previous one", async ({ page }) => {
     // The case detail comes from LegalServer and takes seconds. Every screen
     // acts on the loaded case, so if the previous one lingers while the next
-    // loads, "Make active" then "Make plan" drafts for the client just left.
+    // loads, "Select case" then "Make plan" drafts for the client just left.
     // Holding the response open makes the window as wide as a slow LegalServer.
     const guard = guardNetwork(page);
     await signIn(page);
@@ -56,7 +56,7 @@ test.describe("case list", () => {
     await page.getByLabel("Search LegalServer matters").fill(HEAT_CASE.caseNumber);
     await page.getByRole("button", { name: "Search", exact: true }).click();
     const row = page.getByRole("row").filter({ hasText: HEAT_CASE.caseNumber });
-    await row.getByRole("button", { name: "Make active" }).click();
+    await row.getByRole("button", { name: "Select case" }).click();
 
     await expect(page.locator(".topbar-case", { hasText: other.client })).toHaveCount(0);
     // With no case loaded the draft screen must not offer to plan at all.
@@ -164,9 +164,9 @@ test.describe("quick cases", () => {
     const client = `E2E Quick ${Date.now()}`;
     await page.getByRole("button", { name: "New quick case" }).click();
     const form = page.locator("form.manual-case-form");
-    await form.getByPlaceholder("Client name").fill(client);
-    await form.getByPlaceholder("Eviction, conditions, subsidy...").fill("Eviction");
-    await form.getByPlaceholder(/Type the facts/).fill(
+    await form.getByLabel("Client or household").fill(client);
+    await form.getByLabel("Legal problem").fill("Eviction");
+    await form.getByLabel("Case description or intake notes").fill(
       "Tenant received a 3-day notice on March 3. The furnace has not worked since January and the landlord was told in writing on January 12.",
     );
     await form.getByRole("button", { name: /Create|Save|Start/ }).click();

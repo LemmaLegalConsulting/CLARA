@@ -5,6 +5,7 @@ import {
   EMPTY_SEARCH,
   activeFilterChips,
   aiStatus,
+  researchSpeaker,
   buildSearchRequest,
   clearFilters,
   expansionStatus,
@@ -64,6 +65,12 @@ test("a filter typed into the query is shown, and says it is not removed by clic
   assert.deepEqual(chips, [{ field: "court", value: "cleveland", label: "court: cleveland", removable: false }]);
 });
 
+test("a missing AI report leaves model use unknown", () => {
+  for (const report of [undefined, {}, { rerank: { requested: false, applied: false } }]) {
+    assert.match(aiStatus(report).headline, /not fully reported/);
+  }
+});
+
 test("a search with no model says so rather than leaving it to be inferred", () => {
   const status = aiStatus({
     retrieval: "deterministic-bm25",
@@ -92,7 +99,7 @@ test("a model that was asked for and failed is reported, not hidden behind the r
     synthesis: { requested: false, applied: false, reason: "" },
   });
   assert.equal(status.tone, "degraded");
-  assert.match(status.headline, /could not run/);
+  assert.match(status.headline, /No AI output was applied/);
   assert.match(status.detail, /could not be reached/);
 });
 
@@ -236,4 +243,13 @@ test("a search using only the reviewed thesaurus does not complain about the lea
 
 test("an index still being built says so rather than reporting an empty corpus", () => {
   assert.match(indexStatusLine({ building: true, documentCount: 0, documentsByCorpus: {} }), /Preparing the index/);
+});
+
+test("research transcript labels the reply that was actually saved", () => {
+  assert.equal(researchSpeaker({ role: "assistant", usedAi: false }), "CLARA · no AI");
+  assert.equal(researchSpeaker({ role: "assistant", usedAi: true }), "AI answer");
+  assert.equal(researchSpeaker({ role: "assistant", citations: [] }), "CLARA · no AI");
+  assert.equal(researchSpeaker({ role: "assistant", citations: [{ id: "source" }] }), "AI answer");
+  assert.equal(researchSpeaker({ role: "assistant" }), "CLARA · AI use unrecorded");
+  assert.equal(researchSpeaker({ role: "user" }), "You");
 });

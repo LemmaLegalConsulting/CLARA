@@ -17,6 +17,7 @@ export function DraftGoalPanel({
   matter,
   busy,
   onMakePlan,
+  onFillTemplate,
   goalSuggestions = [],
   goalSuggestionGuidance = "",
   goalSuggestionsBusy = false,
@@ -29,17 +30,18 @@ export function DraftGoalPanel({
 
   return (
     <section className="panel">
-      <PanelHeading eyebrow="Drafting goal" title="What do you want to file or accomplish?" />
+      <PanelHeading eyebrow="Drafting goal" title="What do you want to file or accomplish?" description="Planning can use AI to suggest facts and answer template questions. To enter your own answers and export directly, choose Fill template without AI." />
       <label className="field">
         <span>{planningMode === "known" ? "Goal or extra instructions" : "Goal"}</span>
         <textarea
           className="form-control"
           value={goal}
           onChange={(event) => onGoalChange(event.target.value)}
-          placeholder={planningMode === "known" && selectedTemplate ? `Optional. Default: make ${selectedTemplate.title}.` : "Example: Ask the court to continue the hearing so rental assistance can process."}
+          aria-describedby="draft-goal-help"
           rows={5}
         />
       </label>
+      <p className="field-help" id="draft-goal-help">{planningMode === "known" && selectedTemplate ? `Optional. The plan will use ${selectedTemplate.title}.` : "Describe what you want the filing to accomplish."}</p>
       <div className="button-row compact goal-suggest-actions">
         <button
           className="btn btn-light goal-suggest-button"
@@ -48,7 +50,7 @@ export function DraftGoalPanel({
           onClick={onSuggestGoals}
         >
           {goalSuggestionsBusy ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />}
-          Suggest goals from case facts
+          Suggest goals from case facts · may use AI
         </button>
       </div>
       {goalSuggestions?.length > 0 && (
@@ -77,7 +79,7 @@ export function DraftGoalPanel({
       )}
       <div className="draft-mode-switch">
         <button className={planningMode === "suggest" ? "selected" : ""} type="button" onClick={() => onPlanningModeChange("suggest")}>
-          <FileText size={16} /> Let AI suggest template(s)
+          <FileText size={16} /> Match templates to my goal
         </button>
         <button className={planningMode === "known" ? "selected" : ""} type="button" onClick={() => onPlanningModeChange("known")}>
           <Layers3 size={16} /> I already know the template
@@ -99,8 +101,9 @@ export function DraftGoalPanel({
       </label>
       <div className="button-row step-actions">
         <button className="btn btn-primary" type="button" disabled={busy || !canMakePlan} onClick={onMakePlan}>
-          {busy ? <Loader2 className="spin" size={16} /> : <FileText size={16} />} Make plan
+          {busy ? <Loader2 className="spin" size={16} /> : <FileText size={16} />} Make plan · may use AI
         </button>
+        <button className="btn btn-light" type="button" disabled={!matter} onClick={onFillTemplate}>Fill template without AI</button>
       </div>
     </section>
   );

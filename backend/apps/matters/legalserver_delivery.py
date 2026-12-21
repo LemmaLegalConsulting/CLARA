@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 LOCAL_SOURCE_SYSTEMS = {"Manual", "Demo"}
 
 REASON_LABELS = {
+    "authorization_unavailable_or_revoked": "Your current case access or permission to save this kind of work could not be verified; nothing was uploaded.",
     "writes_disabled": "Writing to LegalServer is turned off on this server, so nothing was uploaded.",
     "not_configured": "LegalServer is not configured, so nothing was uploaded.",
     "local_case": "This case does not exist in LegalServer, so nothing was uploaded.",
@@ -167,6 +168,16 @@ def _skip(matter, *, user, kind, origin, reason, title="", filename="", scope_ke
     )
 
 
+def _write_authorized(user, matter, client, permission):
+    from apps.matters.services import user_can_access_matter
+    try:
+        return bool(user and user.has_perm(f"matters.{permission}") and
+                    user_can_access_matter(user, matter, client=client, require_remote=True))
+    except Exception:
+        logger.warning("LegalServer write authorization could not be verified", exc_info=True)
+        return False
+
+
 def save_case_note(
     matter,
     *,
@@ -193,6 +204,8 @@ def save_case_note(
         return _skip(matter, user=user, kind=kind, origin=origin, reason="empty", title=title)
     client = client or LegalServerClient()
     ok, reason = can_deliver(matter, client=client)
+    if ok and not _write_authorized(user, matter, client, "write_legalserver_notes"):
+        ok, reason = False, "authorization_unavailable_or_revoked"
     if not ok:
         return _skip(matter, user=user, kind=kind, origin=origin, reason=reason, title=title)
     database_id = matter_database_id_for(matter)
@@ -265,6 +278,24 @@ def save_draft_ai_audit(draft, *, user, requested=True, client=None):
     )
 
 
+def save_reviewed_draft_ai_audit(draft, *, user, review, note_body, client=None):
+    """Deliver the review snapshot separately from the clean Word file."""
+    if not note_body:
+        return None
+    return save_case_note(
+        draft.session.matter,
+        user=user,
+        title=f"Reviewed AI drafting audit — {draft.title or 'Untitled draft'}"[:500],
+        body=note_body,
+        origin="ai_audit",
+        scope_key=(
+            f"reviewed-ai-audit:draft:{draft.pk}:version:{review.draft_revision}:"
+            f"{review.session_revision}:reviewer:{review.reviewer_id}"
+        ),
+        client=client,
+    )
+
+
 def save_document(
     matter,
     *,
@@ -297,6 +328,8 @@ def save_document(
         return _skip(matter, user=user, kind=kind, origin=origin, reason="empty", title=title, filename=filename)
     client = client or LegalServerClient()
     ok, reason = can_deliver(matter, client=client)
+    if ok and not _write_authorized(user, matter, client, "write_legalserver_documents"):
+        ok, reason = False, "authorization_unavailable_or_revoked"
     if not ok:
         return _skip(matter, user=user, kind=kind, origin=origin, reason=reason, title=title, filename=filename)
     if not matter_uuid_for(matter):
@@ -423,6 +456,8 @@ def apply_triage_outcome(matter, assessment, *, user, origin="triage", client=No
 
     client = client or LegalServerClient()
     ok, reason = can_deliver(matter, client=client)
+    if ok and not _write_authorized(user, matter, client, "write_legalserver_properties"):
+        ok, reason = False, "authorization_unavailable_or_revoked"
     if not ok:
         return _record(
             matter,
@@ -515,7 +550,10 @@ def attach_delivery_headers(response, delivery, *, audit_delivery=None):
     response["X-LegalServer-Delivery-Message"] = message[:300]
     if audit_delivery is not None:
         response["X-LegalServer-AI-Audit"] = audit_delivery.status
-        audit_message = delivery_message(audit_delivery).encode("ascii", "replace").decode("ascii")
+        if audit_delivery.status == LegalServerDelivery.SKIPPED and delivery.status == LegalServerDelivery.SAVED:
+            audit_message = "The AI audit case note was not saved to LegalServer. Its history remains in CLARA."
+        else:
+            audit_message = delivery_message(audit_delivery).encode("ascii", "replace").decode("ascii")
         response["X-LegalServer-AI-Audit-Message"] = audit_message[:300]
     return response
 

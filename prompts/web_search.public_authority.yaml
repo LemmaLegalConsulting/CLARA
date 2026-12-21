@@ -1,0 +1,6 @@
+system prompt: ""
+user prompt: >-
+  What does {authority} require, what is its general scope, and is it currently in effect or amended?
+settings:
+  default model: gpt-5.5
+  default reasoning level: medium

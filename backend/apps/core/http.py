@@ -46,7 +46,14 @@ def api_login_required(view_func):
     def wrapped(request, *args, **kwargs):
         if not request.user.is_authenticated:
             return JsonResponse({"error": "Authentication required"}, status=401)
-        return guarded(request, *args, **kwargs)
+        from apps.core.constrained_worker import WorkerBusyError
+        from apps.templates_app.publication import TemplatePublicationUnavailable
+        try:
+            return guarded(request, *args, **kwargs)
+        except (WorkerBusyError, TemplatePublicationUnavailable) as exc:
+            response = JsonResponse({"error": str(exc)}, status=503)
+            response["Retry-After"] = "5"
+            return response
 
     return wrapped
 

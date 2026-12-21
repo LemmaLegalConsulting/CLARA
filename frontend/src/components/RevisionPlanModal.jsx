@@ -59,7 +59,7 @@ export function RevisionPlanModal({ plan, busy, onClose, onUpdateItem, onApply }
         <div className="button-row step-actions">
           <button className="btn btn-light" type="button" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" type="button" disabled={busy || includedCount === 0} onClick={onApply}>
-            {busy ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />} Apply revision to {includedCount} section{includedCount === 1 ? "" : "s"}
+            {busy ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />} Apply revision to {includedCount} section{includedCount === 1 ? "" : "s"} · may use AI
           </button>
         </div>
       </div>

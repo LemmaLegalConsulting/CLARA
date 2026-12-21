@@ -1,8 +1,26 @@
 from apps.templates_app.template_variables import LEGACY_LITERAL_FIELDS, block_variable_metadata, template_variable_metadata
 
 
+def public_source_metadata(metadata, source_kind):
+    """Project an imported edition's provenance without exposing provider locators."""
+    # Saved catalog entries can predate sourceKind.
+    if "source" not in metadata:
+        return metadata
+    source = metadata["source"]
+    if source_kind == "database" and isinstance(source, str):
+        return metadata  # Admin-managed catalog entries can use a collection label.
+    if not isinstance(source, dict):
+        return {**metadata, "source": {}}
+    keys = ("sha256", "converted_at", "converter", "converter_version", "format_preservation")
+    edition = {key: source[key] for key in keys if isinstance(source.get(key), str)}
+    refinements = source.get("refinements")
+    if isinstance(refinements, dict) and isinstance(refinements.get("sha256"), str) and refinements["sha256"]:
+        edition["refinements"] = {"sha256": refinements["sha256"]}
+    return {**metadata, "source": edition}
+
+
 def _public_template_metadata(template):
-    metadata = dict(template.metadata or {})
+    metadata = public_source_metadata(dict(template.metadata or {}), template.source_kind)
     fields = metadata.get("fields")
     if isinstance(fields, list):
         metadata["fields"] = [

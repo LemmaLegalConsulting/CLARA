@@ -267,6 +267,19 @@ ARGUMENT_GYM_BACKGROUND_RUNS = env_bool("ARGUMENT_GYM_BACKGROUND_RUNS", True)
 # A run whose worker died leaves a row claiming to be running forever.
 ARGUMENT_GYM_RUN_TIMEOUT_SECONDS = int(os.environ.get("ARGUMENT_GYM_RUN_TIMEOUT_SECONDS", "1800"))
 CASE_ACTION_MODEL = os.environ.get("CASE_ACTION_MODEL", OPENAI_MODEL)
+# Web search through the provider's Responses API `web_search` tool (OpenAI, or
+# Azure OpenAI's v1 endpoint). This is the installation's switch: the gym's web
+# lookup check is on by default in every session, but cannot run until this is
+# true. On Azure the search runs on Grounding with Bing, outside the Azure data
+# boundary and the Microsoft DPA, so only de-identified legal questions are ever
+# sent -- never brief text or client facts. The search policy and trust tiers are
+# in content/web-research/trusted-domains.yaml.
+AI_WEB_SEARCH_ENABLED = env_bool("AI_WEB_SEARCH_ENABLED", False)
+AI_RESEARCH_WEB_SEARCH_ENABLED = env_bool("AI_RESEARCH_WEB_SEARCH_ENABLED", False)
+# Blank uses the prompt's default model (on Azure, a deployment name).
+AI_WEB_SEARCH_MODEL = os.environ.get("AI_WEB_SEARCH_MODEL", "")
+# "web_search" is current on OpenAI and Azure; "web_search_preview" for older deployments.
+AI_WEB_SEARCH_TOOL = os.environ.get("AI_WEB_SEARCH_TOOL", "web_search")
 PROMPT_CATALOG_DIR = Path(os.environ.get("PROMPT_CATALOG_DIR", REPO_DIR / "prompts"))
 CONTENT_LIBRARY_DIR = Path(os.environ.get("CONTENT_LIBRARY_DIR", REPO_DIR / "content"))
 if not CONTENT_LIBRARY_DIR.is_absolute():
@@ -368,8 +381,7 @@ DRAFT_GENERATION_TIMEOUT_SECONDS = int(os.environ.get("DRAFT_GENERATION_TIMEOUT_
 LEGALSERVER_DOCUMENT_CACHE_SECONDS = 0 if TESTING else int(os.environ.get("LEGALSERVER_DOCUMENT_CACHE_SECONDS", "120"))
 LEGALSERVER_USERS_PATH = os.environ.get("LEGALSERVER_USERS_PATH", "/api/v1/users")
 LEGALSERVER_USER_FILTER_PARAM = os.environ.get("LEGALSERVER_USER_FILTER_PARAM", "")
-LEGALSERVER_AUTO_MAP_OFFICE365_EMAIL = env_bool("LEGALSERVER_AUTO_MAP_OFFICE365_EMAIL", True)
-LEGALSERVER_REQUIRE_OFFICE365_EMAIL_MATCH = env_bool("LEGALSERVER_REQUIRE_OFFICE365_EMAIL_MATCH", True)
+LEGALSERVER_AUTO_CONNECT_DOMAINS = env_list("LEGALSERVER_AUTO_CONNECT_DOMAINS", [])
 LEGALSERVER_SUPERUSER_GROUPS = env_list("LEGALSERVER_SUPERUSER_GROUPS", ["LegalServer Superusers"])
 LEGALSERVER_SUPERUSER_ROLES = env_list(
     "LEGALSERVER_SUPERUSER_ROLES",
@@ -383,6 +395,7 @@ SHAREPOINT_ACCESS_TOKEN = os.environ.get("SHAREPOINT_ACCESS_TOKEN", "")
 SHAREPOINT_CASE_FOLDER_TEMPLATE = os.environ.get("SHAREPOINT_CASE_FOLDER_TEMPLATE", "Cases/{matter_id}")
 
 OFFICE365_TENANT_ID = os.environ.get("OFFICE365_TENANT_ID", "")
+OFFICE365_ALLOWED_TENANT_IDS = env_list("OFFICE365_ALLOWED_TENANT_IDS", [])
 OFFICE365_CLIENT_ID = os.environ.get("OFFICE365_CLIENT_ID", "")
 OFFICE365_CLIENT_SECRET = os.environ.get("OFFICE365_CLIENT_SECRET", "")
 OFFICE365_REDIRECT_URI = os.environ.get("OFFICE365_REDIRECT_URI", "http://localhost:5173/api/auth/office365/callback/")

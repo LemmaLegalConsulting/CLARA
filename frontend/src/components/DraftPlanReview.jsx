@@ -165,11 +165,11 @@ export function DraftPlanReview({
         )}
         <div className="button-row step-actions">
           <button className="btn btn-light" type="button" disabled={busy} onClick={() => onRegeneratePlan(guidance)}>
-            {busy ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />} Regenerate plan
+            {busy ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />} Regenerate plan · may use AI
           </button>
           <button className="btn btn-primary" type="button" disabled={busy || !documentItems.length || filingMissing} onClick={onContinue}>
             {busy ? <Loader2 className="spin" size={16} /> : <CheckCircle2 size={16} />}{" "}
-            {clarifyMissingFactsBeforeDraft && reviewQuestions.length > 0 ? "Review questions" : "Generate draft"}
+            {clarifyMissingFactsBeforeDraft && reviewQuestions.length > 0 ? "Review questions · no AI" : "Generate draft · may use AI"}
           </button>
         </div>
       </div>
@@ -180,7 +180,7 @@ export function DraftPlanReview({
             ["documents", FileText, "Documents"],
             ["materials", ClipboardList, "Materials"],
             ["facts", ClipboardList, "Facts"],
-            ["sources", Sparkles, "Sources"],
+            ["sources", Sparkles, "Sources · may use AI"],
             ["law", CheckCircle2, "Law"],
             ["author", UserRound, "Author"],
           ].map(([id, Icon, label]) => (
