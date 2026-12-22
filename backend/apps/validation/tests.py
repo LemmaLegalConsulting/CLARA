@@ -333,7 +333,7 @@ class AutoRepairTests(TestCase):
         session = make_session(matter, template=template, selected_block_keys=["body"])
         return make_draft(session, sections=[{"key": "body", "label": "Body", "body": ""}], plain_text="")
 
-    @patch("apps.ai.services.ConstrainedDraftingService.generate_constrained_section", return_value="Synthetic revised passage.")
+    @patch("apps.ai.services.ConstrainedDraftingService.generate_constrained_section", return_value="")
     def test_repair_loop_stops_after_max_attempts(self, generate):
         draft = self._draft_with_repairable_empty_block()
 

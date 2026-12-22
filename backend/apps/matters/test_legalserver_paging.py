@@ -1,5 +1,5 @@
 import json
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
@@ -151,4 +151,10 @@ class PagedCaseApiTests(TestCase):
     def test_unavailable_full_detail_is_not_presented_as_complete(self):
         upsert_matter_from_legalserver({"case_number": "26-0001", "assignments": [{"user": {"user_name": "advocate"}}]}, partial=True)
         self.remote.get_matter = lambda key: (_ for _ in ()).throw(LegalServerError("timed out"))
+        # An unavailable assignment check cannot disclose the cached case.
+        self.assertEqual(self.client.get("/api/cases/26-0001/").status_code, 404)
+        self.remote.get_matter = Mock(side_effect=[
+            {"assignments": [{"user": {"user_name": "advocate"}}]},
+            LegalServerError("timed out"),
+        ])
         self.assertEqual(self.client.get("/api/cases/26-0001/").status_code, 502)
