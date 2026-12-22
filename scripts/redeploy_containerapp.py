@@ -187,7 +187,7 @@ def build_image(config, source, commit):
     with tempfile.TemporaryDirectory(prefix='containerapp-build-') as temp:
         archive_path = Path(temp) / 'source.zip'
         source_path = Path(temp) / 'source'
-        result = subprocess.run(['git', '-C', str(source), 'archive', '--format=zip',
+        result = subprocess.run(['git', '-c', 'core.autocrlf=false', '-C', str(source), 'archive', '--format=zip',
                                  '--output=' + str(archive_path), commit], capture_output=True, timeout=60)
         if result.returncode:
             raise RuntimeError('Clean tracked-source archive failed')
@@ -198,7 +198,7 @@ def build_image(config, source, commit):
             raise RuntimeError('Reviewed source has no Dockerfile')
         print('Building reviewed source commit ' + commit + ' in ACR', flush=True)
         command = [shutil.which('az') or 'az', 'acr', 'build', '-r', config['registry_name'],
-                   '-t', tag, '-f', str(source_path / 'Dockerfile'), str(source_path),
+                   '-g', config['resource_group'], '-t', tag, '-f', str(source_path / 'Dockerfile'), str(source_path),
                    '--subscription', config['subscription_id'], '--only-show-errors', '-o', 'none']
         try:
             result = subprocess.run(command, capture_output=True, timeout=1800)
@@ -239,8 +239,15 @@ def deploy(config, image, *, apply=False, migrate=False, backup_reference='', re
     # Verify the candidate exists before changing anything.
     az(config, 'acr', 'repository', 'show', '-n', config['registry_name'], '--image', image.split('/', 1)[1])
     job_name = config['release_job_name']
-    jobs = az(config, 'containerapp', 'job', 'list', '-g', config['resource_group']) or []
-    exists = any(j['name'] == job_name for j in jobs)
+    if config.get('existing_release_job_only'):
+        # A job-scoped identity can inspect this job without enumerating the group.
+        job = az(config, 'containerapp', 'job', 'show', '-g', config['resource_group'], '-n', job_name)
+        if not job or job.get('name') != job_name:
+            raise RuntimeError('Expected release job is missing')
+        exists = True
+    else:
+        jobs = az(config, 'containerapp', 'job', 'list', '-g', config['resource_group']) or []
+        exists = any(j['name'] == job_name for j in jobs)
     if exists:
         executions = az(config, 'containerapp', 'job', 'execution', 'list', '-g', config['resource_group'], '-n', job_name) or []
         if any(e.get('properties', {}).get('status') in ('Running', 'Processing', 'Pending') for e in executions):

@@ -101,3 +101,23 @@ the checkbox defaults. A read-only server keeps saving unavailable even if a
 default is on; the UI applies this policy before loading case lists. Drafting
 session checkpoints also save the session's author details, including when those
 are the only edits, so a newly generated signature uses the reviewed profile.
+
+
+## GitHub Actions on release branches
+
+Use a protected `cle-dev` environment restricted to a reviewed release branch.
+Set environment variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
+`AZURE_SUBSCRIPTION_ID` for the federated deployment identity and the environment
+secret `CLE_DEV_TARGET_JSON` to the private target configuration described above.
+The workflow sets `existing_release_job_only` to true so it can use a scoped
+job assignment without listing or creating jobs.
+
+On a `feature-cle-release-*` branch a regular push runs verification only.
+Start a commit title with `[cle-dev preflight] ` followed by a description to
+check Azure sign-in, registry and job visibility, and the app configuration.
+Use `[cle-dev deploy] ` for an explicitly reviewed image update. Approve the
+exact commit in the environment review after verification. A push never
+applies pending migrations. Manual dispatch, once registered on the default
+branch, defaults to preflight. Select deploy and supply a verified backup
+reference only for reviewed migrations. Check the job summary for the
+commit and revisions. Keep the private rollback report in the operator checkpoint.

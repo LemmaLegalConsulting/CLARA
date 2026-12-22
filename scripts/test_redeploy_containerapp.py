@@ -191,6 +191,7 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             source=Path(temp)/'repo';source.mkdir()
             real_run(['git','init',str(source)],capture_output=True,check=True)
+            real_run(['git', '-C', str(source), 'config', 'core.autocrlf', 'true'], check=True)
             (source/'Dockerfile').write_text('FROM example.invalid/base\n')
             real_run(['git','-C',str(source),'add','Dockerfile'],capture_output=True,check=True)
             real_run(['git','-C',str(source),'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-m','Synthetic fixture'],capture_output=True,check=True)
@@ -201,12 +202,24 @@ class ReleaseTests(unittest.TestCase):
                 if 'acr' in command and 'build' in command:
                     context=Path(command[command.index('--subscription')-1])
                     self.assertFalse((context/'.env').exists())
-                    self.assertEqual((context/'Dockerfile').read_text(),'FROM example.invalid/base\n')
+                    self.assertEqual((context/'Dockerfile').read_bytes(), b'FROM example.invalid/base\n')
                     return subprocess.CompletedProcess(command,0)
                 return real_run(command,**kwargs)
             with patch.object(release,'preflight'),patch.object(release.subprocess,'run',side_effect=run),patch.object(release,'az',return_value={'digest':'sha256:'+'b'*64}):
                 image=release.build_image(config,source,commit)
             self.assertEqual(image,'testacr.azurecr.io/app@sha256:'+'b'*64)
+
+    def test_existing_job_only_stops_before_mutations_if_missing(self):
+        config, app = fixture()
+        config['existing_release_job_only'] = True
+        candidate = 'testacr.azurecr.io/app@sha256:' + 'b' * 64
+        with tempfile.TemporaryDirectory() as temp, patch.object(release, 'preflight', return_value=app), \
+                patch.object(release, 'az', return_value=None) as azure:
+            with self.assertRaisesRegex(RuntimeError, 'release job is missing'):
+                release.deploy(config, candidate, apply=True, report_path=Path(temp) / 'report.json')
+            self.assertEqual([call.args[1:4] for call in azure.call_args_list], [
+                ('acr', 'repository', 'show'), ('containerapp', 'job', 'show'),
+            ])
 
     def test_successful_release_changes_only_image_suffix_and_checks_exact_revision(self):
         config, app=fixture(); calls=[]

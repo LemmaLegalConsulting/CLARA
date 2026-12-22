@@ -4,6 +4,11 @@ on:
     branches: ['feature-cle-release-*']
   workflow_dispatch:
     inputs:
+      operation:
+        description: Check access or roll out this release
+        type: choice
+        options: [preflight, deploy]
+        default: preflight
       backup_reference:
         description: Verified restore point for reviewed migrations (empty checks schema only)
         type: string
@@ -49,7 +54,11 @@ jobs:
           npm run build
 
   deploy:
-    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/feature-cle-release-')
+    if: >-
+      startsWith(github.ref, 'refs/heads/feature-cle-release-') &&
+      (github.event_name == 'workflow_dispatch' ||
+       startsWith(github.event.head_commit.message, '[cle-dev preflight] ') ||
+       startsWith(github.event.head_commit.message, '[cle-dev deploy] '))
     needs: verify
     runs-on: ubuntu-latest
     environment: cle-dev
@@ -68,21 +77,32 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Deploy reviewed commit to CLE dev
+      - name: Check or deploy the reviewed commit to CLE dev
         env:
           TARGET: ${{ secrets.CLE_DEV_TARGET_JSON }}
+          OPERATION: ${{ inputs.operation || (startsWith(github.event.head_commit.message, '[cle-dev deploy] ') && 'deploy' || 'preflight') }}
           BACKUP: ${{ inputs.backup_reference }}
         run: |
           umask 077
-          printf '%s' "$TARGET" > "$RUNNER_TEMP/target.json"
+          trap 'rm -f "$RUNNER_TEMP/target.json"' EXIT
+          printf '%s' "$TARGET" | jq -e '.existing_release_job_only = true' > "$RUNNER_TEMP/target.json"
           jq -e '.app_name == "clara-dev-api" and .resource_group == "rg-clara"
             and .expected_database == "clara_dev" and .release_job_name == "clara-dev-release"
             and .expected_legalserver_url == "https://clevelandlegalaid-demo.legalserver.org"' "$RUNNER_TEMP/target.json"
           args=()
-          if [[ -n "$BACKUP" ]]; then
-            args+=(--migrate --backup-reference "$BACKUP")
+          if [[ "$OPERATION" == deploy ]]; then
+            args+=(--apply)
+            if [[ -n "$BACKUP" ]]; then
+              args+=(--migrate --backup-reference "$BACKUP")
+            fi
+          else
+            az containerapp job show -g rg-clara -n clara-dev-release --output none
+            registry=$(jq -r .registry_name "$RUNNER_TEMP/target.json")
+            az acr show -g rg-clara -n "$registry" --output none
           fi
           python scripts/redeploy_containerapp.py --config "$RUNNER_TEMP/target.json" \
-            --source . --commit "$GITHUB_SHA" --apply "${args[@]}" \
+            --source . --commit "$GITHUB_SHA" "${args[@]}" \
             --report "$RUNNER_TEMP/release.json"
+          jq -r '[.status, .sourceCommit, .previousRevision, .readyRevision, .legalServerWrites] | @tsv' \
+            "$RUNNER_TEMP/release.json" >> "$GITHUB_STEP_SUMMARY"
         shell: bash
