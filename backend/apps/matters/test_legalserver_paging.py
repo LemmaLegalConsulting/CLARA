@@ -80,6 +80,9 @@ class PagedClient:
     user_filter_param = ""
     def __init__(self):
         self.calls = []
+    def find_user(self, identifier):
+        return {"email": identifier, "user_name": "advocate", "active": True}
+
     def search_matters_page(self, **kwargs):
         self.calls.append(kwargs)
         if kwargs["page_number"] == 1:
@@ -96,7 +99,7 @@ class PagedClient:
 class PagedCaseApiTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="advocate@example.org", email="advocate@example.org")
-        UserSourceIdentity.objects.create(user=self.user, provider="legalserver", identifier=self.user.email)
+        UserSourceIdentity.objects.create(user=self.user, provider="legalserver", identifier=self.user.email, is_verified=True)
         self.client.force_login(self.user)
         self.remote = PagedClient()
         self.patcher = patch("apps.matters.services.LegalServerClient", return_value=self.remote)

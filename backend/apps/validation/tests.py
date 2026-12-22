@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.test.utils import override_settings
@@ -331,7 +333,8 @@ class AutoRepairTests(TestCase):
         session = make_session(matter, template=template, selected_block_keys=["body"])
         return make_draft(session, sections=[{"key": "body", "label": "Body", "body": ""}], plain_text="")
 
-    def test_repair_loop_stops_after_max_attempts(self):
+    @patch("apps.ai.services.ConstrainedDraftingService.generate_constrained_section", return_value="Synthetic revised passage.")
+    def test_repair_loop_stops_after_max_attempts(self, generate):
         draft = self._draft_with_repairable_empty_block()
 
         final_draft, summary = validate_with_auto_repair(draft, max_attempts=1)
@@ -341,7 +344,8 @@ class AutoRepairTests(TestCase):
         final_draft.refresh_from_db()
         self.assertEqual(final_draft.validation_flags, summary["attempts"][-1]["findings"])
 
-    def test_repairable_error_triggers_block_regeneration(self):
+    @patch("apps.ai.services.ConstrainedDraftingService.generate_constrained_section", return_value="Synthetic revised passage.")
+    def test_repairable_error_triggers_block_regeneration(self, generate):
         draft = self._draft_with_repairable_empty_block()
 
         final_draft, summary = validate_with_auto_repair(draft, max_attempts=1)
@@ -483,7 +487,8 @@ class RevisionPlanTests(TestCase):
         self.assertEqual(len(result["unscoped"]), 3)
 
     @override_settings(AI_DRAFTING_ENABLED=False)
-    def test_apply_revision_plan_only_regenerates_included_blocks(self):
+    @patch("apps.ai.services.ConstrainedDraftingService.generate_constrained_section", return_value="Synthetic revised passage.")
+    def test_apply_revision_plan_only_regenerates_included_blocks(self, generate):
         matter = make_matter()
         session = make_session(matter)
         draft = make_draft(
@@ -521,7 +526,8 @@ class RevisionPlanTests(TestCase):
 
 class RevisionPlanEndpointTests(TestCase):
     @override_settings(AI_DRAFTING_ENABLED=False)
-    def test_revision_plan_and_apply_endpoints(self):
+    @patch("apps.ai.services.ConstrainedDraftingService.generate_constrained_section", return_value="Synthetic revised passage.")
+    def test_revision_plan_and_apply_endpoints(self, generate):
         user = get_user_model().objects.create_user(username="reviser", password="pass", is_superuser=True)
         matter = make_matter()
         template = DocumentTemplate.objects.create(title="Motion", slug="revision-endpoint-test", kind="motion")

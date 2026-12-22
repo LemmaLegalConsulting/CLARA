@@ -429,7 +429,8 @@ class NativeDraftTests(TestCase):
         self.assertTrue(plan["actionable"])
         self.assertEqual(plan["plan"][0]["blockKey"], "defenses")
 
-    def test_applying_the_revision_plan_records_the_change_and_marks_the_challenge_addressed(self):
+    @patch("apps.ai.services.ConstrainedDraftingService.generate_constrained_section", return_value="Synthetic revised passage.")
+    def test_applying_the_revision_plan_records_the_change_and_marks_the_challenge_addressed(self, generate):
         run_id = self._stress_test().json()["run"]["id"]
         run = GymRun.objects.get(id=run_id)
         plan = artifacts.revision_plan(run)["plan"]
