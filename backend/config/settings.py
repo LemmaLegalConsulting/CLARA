@@ -332,6 +332,7 @@ LEGALSERVER_API_TOKEN = os.environ.get("LEGALSERVER_API_TOKEN", "")
 # A single versioned vault secret binds the new site's PAT to its origin and
 # database. Legacy/demo deployments may still use the standalone PAT.
 LEGALSERVER_SITE_SECRET = os.environ.get("LEGALSERVER_SITE_SECRET", "")
+LEGALSERVER_REQUIRE_SITE_SECRET = env_bool("LEGALSERVER_REQUIRE_SITE_SECRET", False)
 LEGALSERVER_API_USERNAME = os.environ.get("LEGALSERVER_API_USERNAME", "")
 LEGALSERVER_API_PASSWORD = os.environ.get("LEGALSERVER_API_PASSWORD", "")
 LEGALSERVER_MATTERS_PATH = os.environ.get("LEGALSERVER_MATTERS_PATH", "/api/v2/matters")

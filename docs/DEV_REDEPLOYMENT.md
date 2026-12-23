@@ -129,6 +129,9 @@ five required secret reference names. Never give GitHub application secrets,
 database passwords or a LegalServer token.
 
 On a `feature-cle-release-*` branch a regular push runs verification only.
+Use `[cle-dev identity] ` followed by a description to verify only the
+federated sign-in, selected tenant and subscription, and read access to the
+image repository. This is useful while app and job permissions are pending.
 Start a commit title with `[cle-dev preflight] ` followed by a description to
 check Azure sign-in, the running image in the registry, release job and
 execution visibility, and the app configuration. This performs reads only.

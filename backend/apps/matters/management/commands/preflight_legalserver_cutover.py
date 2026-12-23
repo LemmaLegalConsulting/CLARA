@@ -98,7 +98,7 @@ def _runtime_checks(expected_site, live):
         if getattr(client, field) != path:
             yield f"unexpected_{field}"
     if live:
-        if not client.site_bound:
+        if not settings.LEGALSERVER_REQUIRE_SITE_SECRET:
             yield "live_site_secret_required"
         if not client.document_type.strip():
             yield "missing_document_type"

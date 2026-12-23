@@ -25,6 +25,7 @@ LIVE = "https://live.example.invalid"
 @override_settings(
     LEGALSERVER_BASE_URL=DEMO,
     LEGALSERVER_SITE_SECRET="",
+    LEGALSERVER_REQUIRE_SITE_SECRET=False,
     LEGALSERVER_API_TOKEN=secrets.token_urlsafe(),
     LEGALSERVER_API_USERNAME="",
     LEGALSERVER_API_PASSWORD="",
@@ -55,7 +56,8 @@ class CutoverPreflightTests(TestCase):
         output, errors = StringIO(), StringIO()
         token = secrets.token_urlsafe()
         binding = json.dumps({"origin": LIVE, "database": connection.settings_dict["NAME"], "token": token})
-        bound_settings = dict(LEGALSERVER_SITE_SECRET=binding, LEGALSERVER_API_TOKEN="") if live and bind else {}
+        bound_settings = dict(LEGALSERVER_SITE_SECRET=binding, LEGALSERVER_API_TOKEN="",
+                              LEGALSERVER_REQUIRE_SITE_SECRET=True) if live and bind else {}
         with (
             self.settings(**bound_settings),
             patch.object(preflight, "_postgres_database", return_value=actual_db),
@@ -154,6 +156,19 @@ class CutoverPreflightTests(TestCase):
     @override_settings(LEGALSERVER_BASE_URL=LIVE)
     def test_plain_pat_cannot_pass_live_preflight(self):
         self.assertIn("live_site_secret_required", self.check_runtime(live=True, bind=False))
+
+    @override_settings(LEGALSERVER_BASE_URL=LIVE, LEGALSERVER_REQUIRE_SITE_SECRET=True)
+    def test_missing_required_binding_never_reactivates_a_demo_token(self):
+        SourceConfiguration.objects.create(kind="legalserver", legalserver_base_url=DEMO,
+                                           legalserver_api_token=secrets.token_urlsafe())
+        with patch("requests.Session.request") as request:
+            client = LegalServerClient()
+            self.assertFalse(client.configured)
+            self.assertFalse(client.api_token)
+            with self.assertRaises(LegalServerError):
+                client._get("/api/v2/matters")
+            request.assert_not_called()
+        self.assertIn("missing_or_overridden_pat", self.check_runtime(live=True, bind=False))
 
     @override_settings(LEGALSERVER_BASE_URL=LIVE, LEGALSERVER_API_TOKEN="")
     def test_bound_runtime_cannot_be_repointed_or_fall_back(self):

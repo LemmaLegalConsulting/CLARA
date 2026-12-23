@@ -54,13 +54,15 @@ read and creation paths. Review and remove or disable all source overrides
 on demo. Do not import any LegalServer source configuration into live.
 
 Demo may continue using `LEGALSERVER_API_TOKEN`. For live, remove that
-setting and inject `LEGALSERVER_SITE_SECRET` from the new pinned vault
+setting, set `LEGALSERVER_REQUIRE_SITE_SECRET=true` independently on the
+app and every job, and inject `LEGALSERVER_SITE_SECRET` from the new pinned vault
 version. Use a JSON object with exactly three string fields. Set `origin`
 to the approved HTTPS origin without a trailing slash, `database` to the
 fresh PostgreSQL name and `token` to its dedicated PAT. Enter this object
 only through a secure vault form. The bound client ignores database overrides
 and refuses a changed URL, a different database, fallback credentials,
-redirects or a different write scope. A binding cannot prove the PAT belongs
+redirects or a different write scope. Requiring the binding keeps the client
+disabled if a secret is missing. A binding cannot prove the PAT belongs
 to the intended remote account. Verify that separately.
 
 Supply the approved HTTPS origins and database names independently from the

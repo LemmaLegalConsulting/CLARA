@@ -7,7 +7,7 @@ on:
       operation:
         description: Check access or roll out this release
         type: choice
-        options: [preflight, deploy]
+        options: [identity, preflight, deploy]
         default: preflight
       backup_reference:
         description: Verified restore point for reviewed migrations (empty checks schema only)
@@ -57,6 +57,7 @@ jobs:
     if: >-
       startsWith(github.ref, 'refs/heads/feature-cle-release-') &&
       (github.event_name == 'workflow_dispatch' ||
+       startsWith(github.event.head_commit.message, '[cle-dev identity] ') ||
        startsWith(github.event.head_commit.message, '[cle-dev preflight] ') ||
        startsWith(github.event.head_commit.message, '[cle-dev deploy] '))
     needs: verify
@@ -84,7 +85,7 @@ jobs:
           TARGET: ${{ secrets.CLE_DEV_TARGET_JSON }}
           EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
           EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          OPERATION: ${{ inputs.operation || (startsWith(github.event.head_commit.message, '[cle-dev deploy] ') && 'deploy' || 'preflight') }}
+          OPERATION: ${{ inputs.operation || (startsWith(github.event.head_commit.message, '[cle-dev deploy] ') && 'deploy') || (startsWith(github.event.head_commit.message, '[cle-dev identity] ') && 'identity') || 'preflight' }}
           BACKUP: ${{ inputs.backup_reference }}
         run: |
           umask 077
@@ -101,6 +102,14 @@ jobs:
             and .expected_legalserver_url == "https://clevelandlegalaid-demo.legalserver.org"' "$RUNNER_TEMP/target.json"
           registry=$(jq -er .registry_name "$RUNNER_TEMP/target.json")
           echo "::add-mask::$registry"
+          az account show -o json | jq -e '.tenantId == env.EXPECTED_TENANT
+            and .id == env.EXPECTED_SUBSCRIPTION and .user.type == "servicePrincipal"'
+          if [[ "$OPERATION" == identity ]]; then
+            repository=$(jq -er .image_repository "$RUNNER_TEMP/target.json")
+            az acr repository show -n "$registry" --repository "$repository" --only-show-errors --output none
+            echo "Identity check passed for $GITHUB_SHA. Verified Azure sign-in and registry read only. App and release job permissions untested." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           args=()
           if [[ "$OPERATION" == deploy ]]; then
             args+=(--apply)

@@ -242,7 +242,7 @@ class LegalServerClient:
             "users_path": settings.LEGALSERVER_USERS_PATH,
             "user_filter_param": settings.LEGALSERVER_USER_FILTER_PARAM,
         }
-        self.site_bound = bool(settings.LEGALSERVER_SITE_SECRET)
+        self.site_bound = settings.LEGALSERVER_REQUIRE_SITE_SECRET or bool(settings.LEGALSERVER_SITE_SECRET)
         if self.site_bound:
             # Neither a later admin edit nor an old constructor override may
             # redirect the bound credential or supply fallback credentials.
