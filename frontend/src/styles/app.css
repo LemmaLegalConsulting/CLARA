@@ -197,8 +197,36 @@ button:disabled {
   max-width: 358px;
 }
 
-.login-brand {
+.login-panel .login-brand {
+  justify-content: center;
   margin-bottom: 4px;
+}
+
+.login-guidance {
+  color: var(--bux-gray-dark-60);
+  margin: 0;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.login-alternatives {
+  border-top: 1px solid var(--bux-gray-light-60);
+  padding-top: var(--space-3);
+}
+
+.local-login-toggle {
+  color: var(--bux-gray-dark-60);
+  font-size: var(--fs-sm);
+}
+
+.local-login-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.local-login-form {
+  display: grid;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
 }
 
 .sidebar {

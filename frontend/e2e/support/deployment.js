@@ -83,12 +83,18 @@ export async function apiCall(page, method, path, body) {
   );
 }
 
+export async function fillLocalLogin(page, username, password) {
+  await page.getByRole("button", { name: "Local account or admin access" }).click();
+  await page.getByLabel("Local username").fill(username);
+  await page.getByLabel("Local password").fill(password);
+  return page.getByRole("button", { name: "Sign in locally" });
+}
+
 export async function signIn(page) {
   requireCredentials();
   await page.goto("/");
-  await page.getByLabel("Username").fill(credentials.username);
-  await page.getByLabel("Secret").fill(credentials.password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const submit = await fillLocalLogin(page, credentials.username, credentials.password);
+  await submit.click();
   await expect(page.getByRole("heading", { name: "Cases" })).toBeVisible();
   const account = await apiCall(page, "GET", "/legalserver/account/");
   expect(account.status, "read the LegalServer account").toBe(200);

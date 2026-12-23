@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { apiCall, credentials, guardNetwork, requireCredentials, signIn } from "./support/deployment.js";
+import { apiCall, credentials, fillLocalLogin, guardNetwork, requireCredentials, signIn } from "./support/deployment.js";
 
 // The deployment itself: static hosting, sign-in, the session and CSRF cookies
 // across the app/API split, and signing out. Everything else depends on these,
@@ -13,7 +13,7 @@ test.describe("static hosting", () => {
     const guard = guardNetwork(page);
     const response = await page.goto("/draft/anything");
     expect(response.status()).toBe(200);
-    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in with Microsoft" })).toBeVisible();
     guard.assertClean();
   });
 
@@ -31,9 +31,8 @@ test.describe("signing in and out", () => {
     requireCredentials();
     const guard = guardNetwork(page);
     await page.goto("/");
-    await page.getByLabel("Username").fill(credentials.username);
-    await page.getByLabel("Secret").fill("definitely-not-the-password");
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    const submit = await fillLocalLogin(page, credentials.username, "definitely-not-the-password");
+    await submit.click();
     await expect(page.locator(".alert-danger")).toHaveText("Invalid username or password");
     await expect(page.getByRole("heading", { name: "Cases" })).toHaveCount(0);
     guard.assertClean();
@@ -120,7 +119,7 @@ test.describe("signing in and out", () => {
     await signIn(page);
     await page.locator(".account-menu-toggle").click();
     await page.getByRole("button", { name: "Sign out" }).click();
-    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in with Microsoft" })).toBeVisible();
     const me = await apiCall(page, "GET", "/cases/");
     expect([401, 403]).toContain(me.status);
     guard.problems.splice(0);

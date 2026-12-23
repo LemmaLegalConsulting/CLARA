@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { fillLocalLogin } from "./support/deployment.js";
 
 const writesAllowed = process.env.E2E_ALLOW_LEGALSERVER_WRITES === "1";
 const username = process.env.E2E_USERNAME;
@@ -9,9 +10,8 @@ const clientName = process.env.E2E_WRITE_CLIENT_NAME;
 
 async function login(page) {
   await page.goto("/");
-  await page.getByLabel("Username").fill(username);
-  await page.getByLabel("Secret").fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const submit = await fillLocalLogin(page, username, password);
+  await submit.click();
   await expect(page.getByRole("heading", { name: "Cases" })).toBeVisible();
   const accountResponse = await page.request.get("/api/legalserver/account/");
   expect(accountResponse.ok(), "read the connected LegalServer account").toBeTruthy();

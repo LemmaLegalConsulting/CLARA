@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { fillLocalLogin } from "./support/deployment.js";
 
 const username = process.env.E2E_USERNAME;
 const password = process.env.E2E_PASSWORD;
@@ -72,9 +73,8 @@ async function login(page) {
     "Set E2E_USERNAME, E2E_PASSWORD, and E2E_LEGALSERVER_IDENTIFIER for a dedicated local test user.",
   );
   await page.goto("/");
-  await page.getByLabel("Username").fill(username);
-  await page.getByLabel("Secret").fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const submit = await fillLocalLogin(page, username, password);
+  await submit.click();
   await expect(page.getByRole("heading", { name: "Cases" })).toBeVisible();
   const status = await page.request.get(api("/legalserver/account/"));
   const account = await status.json();

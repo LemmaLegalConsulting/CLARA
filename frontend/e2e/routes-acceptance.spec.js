@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { fillLocalLogin } from "./support/deployment.js";
 
 // Acceptance journeys for readable, reload-safe routes (issue #73), against a
 // stubbed API that can change its answers mid-test: who is signed in, and
@@ -63,10 +64,40 @@ async function stubServer(page, server) {
 }
 
 async function signIn(page, username) {
-  await page.getByLabel("Username").fill(username);
-  await page.getByLabel("Secret").fill("not-a-real-secret");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const submit = await fillLocalLogin(page, username, "not-a-real-secret");
+  await submit.click();
 }
+
+test("Microsoft sign-in preserves the destination and never submits local credentials", async ({ page }) => {
+  const writes = await stubServer(page, { signedIn: null });
+  const destination = "/drafting/26-0001/sessions/184/plan";
+  await page.route("**/api/auth/office365/start/**", (route) =>
+    route.fulfill({ json: { authUrl: "/mock-microsoft" } }),
+  );
+  await page.route("**/mock-microsoft", (route) => route.fulfill({ body: "Microsoft sign-in" }));
+  await page.goto(destination);
+  await expect(page.locator("input")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Admin portal" })).toHaveCount(0);
+  const request = page.waitForRequest("**/api/auth/office365/start/**");
+  await page.getByRole("button", { name: "Sign in with Microsoft" }).click();
+  expect(new URL((await request).url()).searchParams.get("returnTo")).toBe(destination);
+  await expect(page).toHaveURL(/\/mock-microsoft$/);
+  expect(writes).toEqual([]);
+});
+
+test("closing local access clears the password and hides the admin link", async ({ page }) => {
+  const writes = await stubServer(page, { signedIn: null });
+  await page.goto("/");
+  await fillLocalLogin(page, "ada", "not-a-real-secret");
+  const toggle = page.getByRole("button", { name: "Local account or admin access" });
+  await expect(page.getByRole("link", { name: "Admin portal" })).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator("input")).toHaveCount(0);
+  await toggle.click();
+  await expect(page.getByLabel("Local password")).toHaveValue("");
+  expect(writes).toEqual([]);
+});
 
 test("password sign-in waits for the initial session and CSRF handshake", async ({ page }) => {
   const writes = await stubServer(page, { signedIn: null, canOpen: () => true, wakeFailures: 0 });
@@ -77,12 +108,10 @@ test("password sign-in waits for the initial session and CSRF handshake", async 
     await route.fulfill({ json: { user: { isAuthenticated: false } } });
   });
   await page.goto("/");
-  await page.getByLabel("Username").fill("ada");
-  await page.getByLabel("Secret").fill("not-a-real-secret");
-  const submit = page.getByRole("button", { name: "Sign in", exact: true });
+  const submit = await fillLocalLogin(page, "ada", "not-a-real-secret");
   try {
     await expect(submit).toBeDisabled();
-    await page.getByLabel("Secret").press("Enter");
+    await page.getByLabel("Local password").press("Enter");
     expect(writes).not.toContain("POST /auth/login/");
   } finally {
     releaseHandshake();
