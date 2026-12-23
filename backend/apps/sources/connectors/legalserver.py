@@ -4,6 +4,7 @@ from urllib.parse import quote, urljoin, urlparse
 
 import requests
 from django.conf import settings
+from django.db import connection
 
 from apps.sources.connectors.base import SourceConnector, SourceResult
 from apps.sources.models import SourceConfiguration, UserSourceIdentity
@@ -14,6 +15,41 @@ class LegalServerError(RuntimeError):
         self.status_code = status_code
         self.detail = detail
         super().__init__(message)
+
+
+CREATE_PATHS = {"create_note": "/api/v2/notes", "create_document": "/api/v2/documents"}
+
+
+def _bound_site_token():
+    """Reject mismatched runtime settings without disclosing the secret."""
+    if (settings.LEGALSERVER_API_TOKEN or settings.LEGALSERVER_API_USERNAME
+            or settings.LEGALSERVER_API_PASSWORD or settings.LEGALSERVER_WRITE_SCOPE != "documents_and_notes"):
+        return ""
+    try:
+        data = json.loads(settings.LEGALSERVER_SITE_SECRET)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(data, dict) or set(data) != {"origin", "database", "token"}:
+        return ""
+    if not all(isinstance(value, str) and value for value in data.values()):
+        return ""
+    if (not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::443)?", data["origin"])
+            or settings.LEGALSERVER_BASE_URL not in (data["origin"], data["origin"] + "/")
+            or data["database"] != connection.settings_dict["NAME"]
+            or any(c.isspace() for c in data["token"])):
+        return ""
+    return data["token"]
+
+
+def legalserver_write_allowed(operation):
+    """Apply the server's write policy independently of the user's permissions."""
+    if not settings.LEGALSERVER_ALLOW_WRITES:
+        return False
+    if settings.LEGALSERVER_WRITE_SCOPE == "documents_and_notes":
+        return operation in CREATE_PATHS
+    if settings.LEGALSERVER_WRITE_SCOPE == "legacy":
+        return operation in CREATE_PATHS or operation in ("replace_note", "replace_document", "update_matter")
+    return False
 
 
 def _transport_error(error):
@@ -192,23 +228,28 @@ class LegalServerClient:
     user_search_fields = ("email", "user_email", "user_name", "username", "login")
 
     def __init__(self, *, base_url=None, api_token=None, username=None, password=None, session=None):
-        config = SourceConfiguration.effective_settings(
-            "legalserver",
-            {
-                "base_url": settings.LEGALSERVER_BASE_URL,
-                "api_token": settings.LEGALSERVER_API_TOKEN,
-                "api_username": settings.LEGALSERVER_API_USERNAME,
-                "api_password": settings.LEGALSERVER_API_PASSWORD,
-                "matters_path": settings.LEGALSERVER_MATTERS_PATH,
-                "matters_results": settings.LEGALSERVER_MATTERS_RESULTS,
-                "matter_documents_path": settings.LEGALSERVER_MATTER_DOCUMENTS_PATH,
-                "notes_path": settings.LEGALSERVER_NOTES_PATH,
-                "documents_path": settings.LEGALSERVER_DOCUMENTS_PATH,
-                "matter_update_path": settings.LEGALSERVER_MATTER_UPDATE_PATH,
-                "users_path": settings.LEGALSERVER_USERS_PATH,
-                "user_filter_param": settings.LEGALSERVER_USER_FILTER_PARAM,
-            },
-        )
+        config = {
+            "base_url": settings.LEGALSERVER_BASE_URL,
+            "api_token": settings.LEGALSERVER_API_TOKEN,
+            "api_username": settings.LEGALSERVER_API_USERNAME,
+            "api_password": settings.LEGALSERVER_API_PASSWORD,
+            "matters_path": settings.LEGALSERVER_MATTERS_PATH,
+            "matters_results": settings.LEGALSERVER_MATTERS_RESULTS,
+            "matter_documents_path": settings.LEGALSERVER_MATTER_DOCUMENTS_PATH,
+            "notes_path": settings.LEGALSERVER_NOTES_PATH,
+            "documents_path": settings.LEGALSERVER_DOCUMENTS_PATH,
+            "matter_update_path": settings.LEGALSERVER_MATTER_UPDATE_PATH,
+            "users_path": settings.LEGALSERVER_USERS_PATH,
+            "user_filter_param": settings.LEGALSERVER_USER_FILTER_PARAM,
+        }
+        self.site_bound = bool(settings.LEGALSERVER_SITE_SECRET)
+        if self.site_bound:
+            # Neither a later admin edit nor an old constructor override may
+            # redirect the bound credential or supply fallback credentials.
+            base_url = username = password = api_token = None
+            config.update(api_token=_bound_site_token(), api_username="", api_password="")
+        else:
+            config = SourceConfiguration.effective_settings("legalserver", config)
         self.base_url = _clean_base_url(base_url or config["base_url"])
         self.api_token = api_token or config.get("api_token", "")
         self.api_username = username or config.get("api_username", "")
@@ -232,7 +273,10 @@ class LegalServerClient:
         return bool(self.base_url and (self.api_token or (self.api_username and self.api_password)))
 
     def _url(self, path):
-        return urljoin(self.base_url, path.lstrip("/"))
+        url = urljoin(self.base_url, path.lstrip("/"))
+        if self.site_bound and not url.startswith(self.base_url):
+            raise LegalServerError("Unexpected LegalServer origin")
+        return url
 
     def matter_profile_url(self, payload):
         """Return a browser URL for the official LegalServer matter profile."""
@@ -264,6 +308,8 @@ class LegalServerClient:
         return headers
 
     def _request_kwargs(self):
+        if self.site_bound:
+            return {"allow_redirects": False}
         if self.api_token:
             return {}
         return {"auth": (self.api_username, self.api_password)}
@@ -281,6 +327,8 @@ class LegalServerClient:
             )
         except requests.RequestException as error:
             raise _transport_error(error) from error
+        if self.site_bound and 300 <= response.status_code < 400:
+            raise LegalServerError("LegalServer redirected a read. The redirect was refused.")
         if response.status_code >= 400:
             detail = _legalserver_response_detail(response)
             message = f"LegalServer request failed with status {response.status_code}"
@@ -292,13 +340,23 @@ class LegalServerClient:
             raise LegalServerError("LegalServer returned a non-JSON response")
         return response.json()
 
-    def _write(self, method, path, *, json_body=None, files=None, data=None):
+    def _write(self, method, path, *, operation, json_body=None, files=None, data=None):
         """Send a write request and return the parsed body, if there is one.
 
         Unlike a read, a write may legitimately answer with 201 and an empty
         body or a bare id, so a non-JSON response is reported as an empty
         payload rather than treated as a failure.
         """
+        if not legalserver_write_allowed(operation):
+            raise LegalServerError("This LegalServer write is disabled by server policy")
+        request_kwargs = self._request_kwargs()
+        create_only = settings.LEGALSERVER_WRITE_SCOPE == "documents_and_notes"
+        if create_only:
+            # A configurable path or a redirect must not turn an approved
+            # creation into a write to a different endpoint.
+            if method != "POST" or path != CREATE_PATHS[operation]:
+                raise LegalServerError("Only the standard LegalServer creation endpoints are allowed")
+            request_kwargs["allow_redirects"] = False
         if not self.configured:
             raise LegalServerError("LegalServer is not configured")
         try:
@@ -310,10 +368,12 @@ class LegalServerClient:
                 files=files,
                 data=data,
                 timeout=60 if files else 30,
-                **self._request_kwargs(),
+                **request_kwargs,
             )
         except requests.RequestException as error:
             raise _transport_error(error) from error
+        if create_only and 300 <= response.status_code < 400:
+            raise LegalServerError("LegalServer redirected a write. The redirect was refused.")
         if response.status_code >= 400:
             detail = _legalserver_response_detail(response)
             message = f"LegalServer {method} failed with status {response.status_code}"
@@ -373,8 +433,12 @@ class LegalServerClient:
                 # external_id is ours to choose and unique to one artifact, so
                 # it identifies the note to replace exactly.
                 payload["update"] = {"external_id": external_id}
+        # Extra fields can override the matter or introduce an update selector.
+        if settings.LEGALSERVER_WRITE_SCOPE == "documents_and_notes" and extra_fields:
+            raise LegalServerError("Additional note fields are disabled by server policy")
         payload.update(extra_fields or {})
-        return self._write("POST", self.notes_path, json_body=payload)
+        operation = "replace_note" if upsert else "create_note"
+        return self._write("POST", self.notes_path, operation=operation, json_body=payload)
 
     def upload_matter_document(
         self,
@@ -404,6 +468,9 @@ class LegalServerClient:
         }
         if self.document_type:
             fields["type"] = self.document_type
+        # Delivery supplies the filename separately from the human title.
+        if settings.LEGALSERVER_WRITE_SCOPE == "documents_and_notes" and set(extra_fields or {}) - {"name"}:
+            raise LegalServerError("Additional document fields are disabled by server policy")
         fields.update({key: str(value) for key, value in (extra_fields or {}).items() if value not in (None, "")})
         if replace_name:
             # Upsert. The match MUST be scoped to this matter: posting an
@@ -415,7 +482,8 @@ class LegalServerClient:
             fields["update[module_uuid]"] = str(matter_uuid)
             fields["update[name]"] = replace_name
         files = {"file": (filename, content, content_type or "application/octet-stream")}
-        return self._write("POST", self.documents_path, files=files, data=fields)
+        operation = "replace_document" if replace_name else "create_document"
+        return self._write("POST", self.documents_path, operation=operation, files=files, data=fields)
 
     def update_matter(self, matter_uuid, fields):
         """Set case properties on a matter.
@@ -428,7 +496,7 @@ class LegalServerClient:
         if not fields:
             return {}
         path = self.matter_update_path.format(case_uuid=quote(str(matter_uuid), safe=""))
-        return self._write(self.matter_update_method, path, json_body=dict(fields))
+        return self._write(self.matter_update_method, path, operation="update_matter", json_body=dict(fields))
 
     def download_document(self, url):
         if not self.configured:
@@ -447,7 +515,7 @@ class LegalServerClient:
             )
         except requests.RequestException as error:
             raise _transport_error(error) from error
-        if response.status_code >= 400:
+        if response.status_code >= 400 or (self.site_bound and 300 <= response.status_code < 400):
             raise LegalServerError(f"LegalServer document download failed with status {response.status_code}")
         return {
             "content": response.content,

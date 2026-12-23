@@ -27,7 +27,7 @@ from apps.drafting.models import DraftDocument, DraftingSession
 from apps.matters.legalserver_field_map import load_field_map, triage_outcome_updates
 from apps.matters.legalserver_notes import triage_case_note_body
 from apps.matters.models import LegalServerDelivery, Matter, TriageAssessment, TriageRubric
-from apps.sources.connectors.legalserver import LegalServerClient
+from apps.sources.connectors.legalserver import LegalServerClient, LegalServerError
 
 
 class FakeResponse:
@@ -49,9 +49,9 @@ class RecordingSession:
         self.status_code = status_code
         self.calls = []
 
-    def request(self, method, url, headers=None, json=None, files=None, data=None, timeout=None):
+    def request(self, method, url, headers=None, json=None, files=None, data=None, timeout=None, allow_redirects=True):
         self.calls.append(
-            {"method": method, "url": url, "json": json, "files": files, "data": data}
+            {"method": method, "url": url, "json": json, "files": files, "data": data, "redirects": allow_redirects}
         )
         return FakeResponse(self.payload, status_code=self.status_code)
 
@@ -60,6 +60,7 @@ CONFIGURED = dict(
     LEGALSERVER_BASE_URL="https://example.legalserver.org",
     LEGALSERVER_API_TOKEN="token",
     LEGALSERVER_ALLOW_WRITES=True,
+    LEGALSERVER_WRITE_SCOPE="legacy",
 )
 
 
@@ -199,6 +200,95 @@ class DeliveryEligibilityTests(TestCase):
 
         self.assertEqual(delivery.status, LegalServerDelivery.SKIPPED)
         self.assertEqual(delivery.reason, "not_configured")
+
+
+@override_settings(**{**CONFIGURED, "LEGALSERVER_WRITE_SCOPE": "documents_and_notes"})
+class CreateOnlyDeliveryTests(TestCase):
+    def setUp(self):
+        from apps.matters.testing import responding_legalserver
+
+        self.user = get_user_model().objects.create_user("bob", "bob@example.org")
+        self.matter = legalserver_matter()
+        responding_legalserver(self)
+        self.session = RecordingSession()
+        self.remote = LegalServerClient(session=self.session)
+
+    def save_both(self):
+        args = dict(user=self.user, origin="test", scope_key="test:1", client=self.remote)
+        return (
+            save_case_note(self.matter, title="Note", body="Body", **args),
+            save_document(self.matter, filename="test.docx", content=b"file", **args),
+        )
+
+    def test_first_save_posts_to_the_matter_but_a_repeat_cannot_replace_either_record(self):
+        for delivery in self.save_both():
+            self.assertEqual(delivery.status, LegalServerDelivery.SAVED)
+        for delivery in self.save_both():
+            self.assertEqual(delivery.status, LegalServerDelivery.SKIPPED)
+            self.assertEqual(delivery.reason, "updates_disabled")
+        note, document = self.session.calls
+        for call in (note, document):
+            self.assertEqual(call["method"], "POST")
+            self.assertFalse(call["redirects"])
+        self.assertEqual(note["json"]["module"], "matter")
+        self.assertNotIn("update", note["json"])
+        self.assertEqual(document["data"]["module"], "matter")
+        self.assertNotIn("update[name]", document["data"])
+
+    def test_a_successful_empty_response_does_not_trigger_another_creation_on_retry(self):
+        self.session.status_code = 201
+        self.session.payload = {}
+        for delivery in self.save_both():
+            self.assertEqual(delivery.status, LegalServerDelivery.SAVED)
+            self.assertEqual(delivery.remote_id, "")
+        for delivery in self.save_both():
+            self.assertEqual(delivery.reason, "updates_disabled")
+        self.assertEqual(len(self.session.calls), 2)
+
+    def test_create_only_policy_does_not_grant_a_user_permission(self):
+        self.user.user_permissions.clear()
+        for delivery in self.save_both():
+            self.assertEqual(delivery.status, LegalServerDelivery.SKIPPED)
+            self.assertEqual(delivery.reason, "authorization_unavailable_or_revoked")
+        self.assertEqual(self.session.calls, [])
+
+    def test_master_switch_and_unknown_scopes_disable_delivery_and_direct_writes(self):
+        for enabled, scope in ((False, "documents_and_notes"), (False, "legacy"), (True, ""), (True, "unknown")):
+            with self.subTest(enabled=enabled, scope=scope), override_settings(
+                LEGALSERVER_ALLOW_WRITES=enabled, LEGALSERVER_WRITE_SCOPE=scope,
+            ):
+                for delivery in self.save_both():
+                    self.assertEqual(delivery.status, LegalServerDelivery.SKIPPED)
+                    self.assertEqual(delivery.reason, "writes_disabled")
+                with self.assertRaises(LegalServerError):
+                    self.remote.create_note(9, subject="Note", body="Text")
+                with self.assertRaises(LegalServerError):
+                    self.remote.upload_matter_document("case", filename="file.docx", content=b"file")
+                with self.assertRaises(LegalServerError):
+                    self.remote.update_matter("case", {"status": "updated"})
+        self.assertEqual(self.session.calls, [])
+
+    def test_direct_client_denies_case_updates_upserts_and_extra_field_overrides(self):
+        self.remote.matter_update_method = "POST"
+        with self.assertRaises(LegalServerError):
+            self.remote.update_matter("case", {"status": "updated"})
+        for options in ({"external_id": "id", "upsert": True}, {"extra_fields": {"module": "user"}}):
+            with self.assertRaises(LegalServerError):
+                self.remote.create_note(9, subject="Note", body="Text", **options)
+        for options in ({"replace_name": "old.docx"}, {"extra_fields": {"update[name]": "old.docx"}}):
+            with self.assertRaises(LegalServerError):
+                self.remote.upload_matter_document("case", filename="file.docx", content=b"file", **options)
+        self.assertEqual(self.session.calls, [])
+
+    def test_unapproved_path_and_redirect_fail_closed(self):
+        self.remote.notes_path = "/api/v2/users"
+        with self.assertRaises(LegalServerError):
+            self.remote.create_note(9, subject="Note", body="Text")
+        self.assertEqual(self.session.calls, [])
+        self.session.status_code = 307
+        with self.assertRaises(LegalServerError):
+            self.remote.upload_matter_document("case", filename="file.docx", content=b"file")
+        self.assertFalse(self.session.calls[0]["redirects"])
 
 
 @override_settings(**CONFIGURED)
@@ -523,6 +613,22 @@ class TriageFieldMapTests(TestCase):
 
         self.assertEqual(delivery.status, LegalServerDelivery.SKIPPED)
         self.assertEqual(delivery.reason, "field_map_disabled")
+        self.assertEqual(delivery.request_payload["fields"], {"case_status": "Screened"})
+        self.assertEqual(session.calls, [])
+
+    @override_settings(**{**CONFIGURED, "LEGALSERVER_WRITE_SCOPE": "documents_and_notes"})
+    def test_create_only_scope_stops_an_enabled_map_even_with_permission(self):
+        session = RecordingSession()
+        delivery = apply_triage_outcome(
+            self.matter,
+            self.assessment(),
+            user=self.user,
+            client=LegalServerClient(session=session),
+            field_map=self.field_map(enabled=True, dry_run=False),
+        )
+
+        self.assertEqual(delivery.status, LegalServerDelivery.SKIPPED)
+        self.assertEqual(delivery.reason, "updates_disabled")
         self.assertEqual(delivery.request_payload["fields"], {"case_status": "Screened"})
         self.assertEqual(session.calls, [])
 

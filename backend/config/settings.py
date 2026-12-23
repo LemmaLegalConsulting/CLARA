@@ -329,6 +329,9 @@ DEFAULT_JURISDICTION = os.environ.get("DEFAULT_JURISDICTION", "Ohio")
 
 LEGALSERVER_BASE_URL = os.environ.get("LEGALSERVER_BASE_URL", "")
 LEGALSERVER_API_TOKEN = os.environ.get("LEGALSERVER_API_TOKEN", "")
+# A single versioned vault secret binds the new site's PAT to its origin and
+# database. Legacy/demo deployments may still use the standalone PAT.
+LEGALSERVER_SITE_SECRET = os.environ.get("LEGALSERVER_SITE_SECRET", "")
 LEGALSERVER_API_USERNAME = os.environ.get("LEGALSERVER_API_USERNAME", "")
 LEGALSERVER_API_PASSWORD = os.environ.get("LEGALSERVER_API_PASSWORD", "")
 LEGALSERVER_MATTERS_PATH = os.environ.get("LEGALSERVER_MATTERS_PATH", "/api/v2/matters")
@@ -339,10 +342,9 @@ LEGALSERVER_MATTER_DOCUMENTS_PATH = os.environ.get(
 LEGALSERVER_MATTER_PROFILE_PATH = os.environ.get(
     "LEGALSERVER_MATTER_PROFILE_PATH", "/matter/dynamic-profile/view/{matter_id}"
 )
-# Write-side endpoints, following the published v2 contracts. All three address
-# a matter by its UUID, which is how v2 identifies one. Each needs its own role
-# permission on the site: API Create Note, API Create Document, and the Premium
-# API Matter: Update.
+# The v2 notes endpoint takes a numeric matter ID. Documents and case properties
+# use the UUID. Each needs its own role permission on the site, respectively
+# API Create Note, API Create Document, and the Premium API Matter: Update.
 LEGALSERVER_NOTES_PATH = os.environ.get("LEGALSERVER_NOTES_PATH", "/api/v2/notes")
 LEGALSERVER_DOCUMENTS_PATH = os.environ.get("LEGALSERVER_DOCUMENTS_PATH", "/api/v2/documents")
 LEGALSERVER_MATTER_UPDATE_PATH = os.environ.get("LEGALSERVER_MATTER_UPDATE_PATH", "/api/v2/matters/{case_uuid}")
@@ -368,7 +370,14 @@ LEGALSERVER_TRIAGE_FIELD_MAP = os.environ.get("LEGALSERVER_TRIAGE_FIELD_MAP", "t
 # taken back. Tests that exercise the write path turn this back on with
 # override_settings and a fake session. Reads are unaffected.
 TESTING = "test" in sys.argv
-LEGALSERVER_ALLOW_WRITES = env_bool("LEGALSERVER_ALLOW_WRITES", True) and not TESTING
+# Only legacy sites keep the old default. Scoped writes require explicit
+# approval. A blank or unrecognized scope also disables the bootstrap UI flag.
+LEGALSERVER_WRITE_SCOPE = os.environ.get("LEGALSERVER_WRITE_SCOPE", "legacy").strip()
+LEGALSERVER_ALLOW_WRITES = (
+    not TESTING
+    and LEGALSERVER_WRITE_SCOPE in ("legacy", "documents_and_notes")
+    and env_bool("LEGALSERVER_ALLOW_WRITES", LEGALSERVER_WRITE_SCOPE == "legacy")
+)
 # A case's document list is fetched from LegalServer on every materials load,
 # preview and fact recommendation; the demo site rate-limits after about ten in
 # a row. Cached per process for this long. Off under test, where one case's

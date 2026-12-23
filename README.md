@@ -113,6 +113,8 @@ For a new state, set the office’s default research jurisdiction and add the ne
 - [Connect LegalServer, SharePoint, or a model provider](docs/DEVELOPER_GUIDE.md#integration-configuration)
 - [Maintain your office's templates, sources, and review rules](content/README.md)
 - [Review deployment and access requirements](docs/DEVELOPER_GUIDE.md#security-deployment-requirements)
+- [Update an existing development app](docs/DEV_REDEPLOYMENT.md)
+- [Check LegalServer cutover readiness and plan rollback](docs/LEGALSERVER_CUTOVER.md)
 
 ## What is a litigation harness?
 

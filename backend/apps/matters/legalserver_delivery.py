@@ -21,6 +21,7 @@ from apps.sources.connectors.legalserver import (
     LegalServerError,
     legalserver_matter_write_id,
     legalserver_matter_uuid,
+    legalserver_write_allowed,
 )
 
 
@@ -33,6 +34,7 @@ LOCAL_SOURCE_SYSTEMS = {"Manual", "Demo"}
 REASON_LABELS = {
     "authorization_unavailable_or_revoked": "Your current case access or permission to save this kind of work could not be verified; nothing was uploaded.",
     "writes_disabled": "Writing to LegalServer is turned off on this server, so nothing was uploaded.",
+    "updates_disabled": "This server allows new documents and notes only. The existing record was left unchanged.",
     "not_configured": "LegalServer is not configured, so nothing was uploaded.",
     "local_case": "This case does not exist in LegalServer, so nothing was uploaded.",
     "no_matter_id": (
@@ -112,9 +114,11 @@ def matter_database_id_for(matter):
     return legalserver_matter_write_id(getattr(matter, "raw_payload", None) or {})
 
 
-def can_deliver(matter, *, client=None):
-    """Return (ok, reason) for whether this matter can be written to at all."""
-    if not getattr(settings, "LEGALSERVER_ALLOW_WRITES", True):
+def can_deliver(matter, *, client=None, operation="create_document"):
+    """Return (ok, reason) for the requested operation on this matter."""
+    if not legalserver_write_allowed(operation):
+        if legalserver_write_allowed("create_document"):
+            return False, "updates_disabled"
         return False, "writes_disabled"
     if not matter:
         return False, "local_case"
@@ -129,16 +133,17 @@ def can_deliver(matter, *, client=None):
 
 
 def previous_delivery(matter, *, kind, scope_key):
-    """The record this save should replace, if this session already made one."""
+    """Find a prior save so a retry can replace it or stop in create-only mode."""
     if not scope_key:
         return None
-    return (
-        matter.legalserver_deliveries.filter(
-            kind=kind, scope_key=scope_key, status=LegalServerDelivery.SAVED
-        )
-        .exclude(remote_id="")
-        .first()
+    saved = matter.legalserver_deliveries.filter(
+        kind=kind, scope_key=scope_key, status=LegalServerDelivery.SAVED
     )
+    # Legacy replacement needs an identifier. In create-only mode even a
+    # successful 201 with no response body counts as an existing delivery.
+    if settings.LEGALSERVER_WRITE_SCOPE == "legacy":
+        saved = saved.exclude(remote_id="")
+    return saved.first()
 
 
 def _record(matter, *, user, kind, origin, status, reason="", **extra):
@@ -203,7 +208,7 @@ def save_case_note(
     if not body:
         return _skip(matter, user=user, kind=kind, origin=origin, reason="empty", title=title)
     client = client or LegalServerClient()
-    ok, reason = can_deliver(matter, client=client)
+    ok, reason = can_deliver(matter, client=client, operation="create_note")
     if ok and not _write_authorized(user, matter, client, "write_legalserver_notes"):
         ok, reason = False, "authorization_unavailable_or_revoked"
     if not ok:
@@ -215,6 +220,10 @@ def save_case_note(
         )
 
     earlier = previous_delivery(matter, kind=kind, scope_key=scope_key)
+    if earlier and not legalserver_write_allowed("replace_note"):
+        return _skip(
+            matter, user=user, kind=kind, origin=origin, reason="updates_disabled", title=title, scope_key=scope_key
+        )
     request_payload = {"title": title, "characters": len(body), "scopeKey": scope_key}
     try:
         response = client.create_note(
@@ -338,6 +347,11 @@ def save_document(
         )
 
     earlier = previous_delivery(matter, kind=kind, scope_key=scope_key)
+    if earlier and not legalserver_write_allowed("replace_document"):
+        return _skip(
+            matter, user=user, kind=kind, origin=origin, reason="updates_disabled",
+            title=title, filename=filename, scope_key=scope_key,
+        )
     request_payload = {
         "filename": filename,
         "title": title,
@@ -455,7 +469,7 @@ def apply_triage_outcome(matter, assessment, *, user, origin="triage", client=No
         )
 
     client = client or LegalServerClient()
-    ok, reason = can_deliver(matter, client=client)
+    ok, reason = can_deliver(matter, client=client, operation="update_matter")
     if ok and not _write_authorized(user, matter, client, "write_legalserver_properties"):
         ok, reason = False, "authorization_unavailable_or_revoked"
     if not ok:
