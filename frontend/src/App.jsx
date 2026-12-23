@@ -207,6 +207,7 @@ export function App() {
   const [caseBusy, setCaseBusy] = useState(false);
   const [manualCaseBusy, setManualCaseBusy] = useState(false);
   const [accountBusy, setAccountBusy] = useState(false);
+  const [localLoginOpen, setLocalLoginOpen] = useState(false);
   const [credentials, setCredentials] = useState({ username: "", secret: "" });
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [sourceDetailsOpen, setSourceDetailsOpen] = useState(false);
@@ -358,7 +359,7 @@ export function App() {
   async function handleLogin(event) {
     event.preventDefault();
     // The initial session response also establishes the CSRF cookie.
-    if (!auth || authBusy) return;
+    if (!localLoginOpen || !auth || authBusy || !credentials.username || !credentials.secret) return;
     setAuthBusy(true);
     setError("");
     try {
@@ -371,6 +372,7 @@ export function App() {
       );
       setAuth(response.user);
       setDraftAuthorProfile({ ...emptyAuthorProfile, ...(response.user.profile || {}) });
+      setLocalLoginOpen(false);
       setCredentials({ username: "", secret: "" });
       await loadWorkspace();
     } catch (err) {
@@ -406,6 +408,7 @@ export function App() {
   }
 
   async function handleOffice365Login() {
+    if (authBusy) return;
     setAuthBusy(true);
     setError("");
     try {
@@ -1544,16 +1547,53 @@ export function App() {
     return (
       <main className="login-screen">
         <WakingNotice />
-        <form className="login-panel" onSubmit={handleLogin}>
-          <h1 className="brand login-brand"><img className="clara-logo" src="/clara-1-lighthouse.svg" alt="CLARA — Cleveland Legal Aid Research Assistant" /></h1>
-          <label className="field"><span>Username</span><input className="form-control" autoComplete="username" value={credentials.username} onChange={(event) => setCredentials((current) => ({ ...current, username: event.target.value }))} /></label>
-          <label className="field"><span>Secret</span><input className="form-control" autoComplete={"current-" + "password"} type={"pass" + "word"} value={credentials.secret} onChange={(event) => setCredentials((current) => ({ ...current, secret: event.target.value }))} /></label>
-          <button className="btn btn-light full" type="button" disabled={authBusy} onClick={handleOffice365Login}>{authBusy ? <Loader2 className="spin" size={16} /> : <Cloud size={16} />} Sign in with Office 365</button>
-          {!auth && !error && <p role="status">Preparing secure sign-in…</p>}
-          {error && <div className="inline-error alert alert-danger">{error}</div>}
-          <button className="btn btn-primary full" disabled={!auth || authBusy || !credentials.username || !credentials.secret}>{authBusy ? <Loader2 className="spin" size={16} /> : <LogIn size={16} />} Sign in</button>
-          <a className="btn btn-light link-button full" href={api.adminUrl()}><Settings size={16} /> Admin</a>
-        </form>
+        <section className="login-panel" aria-labelledby="login-brand">
+          <h1 id="login-brand" className="brand login-brand">
+            <img className="clara-logo" src="/clara-1-lighthouse.svg" alt="CLARA — Cleveland Legal Aid Research Assistant" />
+          </h1>
+          <p className="login-guidance">Use your work account to sign in on Microsoft’s website.</p>
+          <button className="btn btn-primary full" type="button" disabled={authBusy} onClick={handleOffice365Login}>
+            <Cloud size={18} aria-hidden="true" /> Sign in with Microsoft
+          </button>
+          {authBusy && <p role="status" className="login-guidance">Signing in…</p>}
+          {!auth && !authBusy && !error && <p role="status">Preparing secure sign-in…</p>}
+          {error && <div role="alert" className="inline-error alert alert-danger">{error}</div>}
+          <div className="login-alternatives">
+            <button
+              className="btn full local-login-toggle"
+              type="button"
+              aria-expanded={localLoginOpen}
+              aria-controls="local-login"
+              disabled={authBusy}
+              onClick={() => {
+                setLocalLoginOpen(!localLoginOpen);
+                setCredentials({ username: "", secret: "" });
+              }}
+            >
+              Local account or admin access <ChevronDown size={16} aria-hidden="true" />
+            </button>
+            <div id="local-login" hidden={!localLoginOpen}>
+              {localLoginOpen && (
+                <form className="local-login-form" onSubmit={handleLogin}>
+                  <label className="field">
+                    <span>Local username</span>
+                    <input className="form-control" autoComplete="username" required value={credentials.username}
+                      onChange={(event) => setCredentials((current) => ({ ...current, username: event.target.value }))} />
+                  </label>
+                  <label className="field">
+                    <span>Local password</span>
+                    <input className="form-control" autoComplete="current-password" type="password" required value={credentials.secret}
+                      onChange={(event) => setCredentials((current) => ({ ...current, secret: event.target.value }))} />
+                  </label>
+                  <button className="btn btn-light full" type="submit" disabled={!auth || authBusy || !credentials.username || !credentials.secret}>
+                    <LogIn size={16} aria-hidden="true" /> Sign in locally
+                  </button>
+                  <a className="btn link-button full" href={api.adminUrl()}><Settings size={16} aria-hidden="true" /> Admin portal</a>
+                </form>
+              )}
+            </div>
+          </div>
+        </section>
       </main>
     );
   }
