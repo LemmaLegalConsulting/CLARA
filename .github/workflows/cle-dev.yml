@@ -62,6 +62,8 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     environment: cle-dev
+    env:
+      AZURE_CORE_OUTPUT: none
     concurrency:
       group: cle-dev-release
       cancel-in-progress: false
@@ -74,35 +76,49 @@ jobs:
           persist-credentials: false
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Check or deploy the reviewed commit to CLE dev
         env:
           TARGET: ${{ secrets.CLE_DEV_TARGET_JSON }}
+          EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           OPERATION: ${{ inputs.operation || (startsWith(github.event.head_commit.message, '[cle-dev deploy] ') && 'deploy' || 'preflight') }}
           BACKUP: ${{ inputs.backup_reference }}
         run: |
           umask 077
-          trap 'rm -f "$RUNNER_TEMP/target.json"' EXIT
-          printf '%s' "$TARGET" | jq -e '.existing_release_job_only = true' > "$RUNNER_TEMP/target.json"
-          jq -e '.app_name == "clara-dev-api" and .resource_group == "rg-clara"
+          trap 'rm -f "$RUNNER_TEMP/target.json" "$RUNNER_TEMP/release.json"' EXIT
+          printf '%s' "$TARGET" | jq -se 'select(length == 1) | .[0] | .existing_release_job_only = true' > "$RUNNER_TEMP/target.json"
+          unset TARGET
+          jq -e '.environment == "dev" and .tenant_id == env.EXPECTED_TENANT
+            and .subscription_id == env.EXPECTED_SUBSCRIPTION
+            and .app_name == "clara-dev-api" and .resource_group == "rg-clara"
             and .expected_database == "clara_dev" and .release_job_name == "clara-dev-release"
+            and (.required_secret_env | contains(["DJANGO_SECRET_KEY","POSTGRES_PASSWORD","OFFICE365_CLIENT_SECRET","OPENAI_API_KEY","LEGALSERVER_API_TOKEN"]))
+            and (.required_storage_names | contains(["media","raw","validated","published"]))
+            and (.expected_mount_paths | contains({"media":"/app/media","raw":"/app/storage/raw","validated":"/app/storage/validated","published":"/app/storage/published"}))
             and .expected_legalserver_url == "https://clevelandlegalaid-demo.legalserver.org"' "$RUNNER_TEMP/target.json"
+          registry=$(jq -er .registry_name "$RUNNER_TEMP/target.json")
+          echo "::add-mask::$registry"
           args=()
           if [[ "$OPERATION" == deploy ]]; then
             args+=(--apply)
             if [[ -n "$BACKUP" ]]; then
               args+=(--migrate --backup-reference "$BACKUP")
             fi
-          else
-            az containerapp job show -g rg-clara -n clara-dev-release --output none
-            registry=$(jq -r .registry_name "$RUNNER_TEMP/target.json")
-            az acr show -g rg-clara -n "$registry" --output none
           fi
           python scripts/redeploy_containerapp.py --config "$RUNNER_TEMP/target.json" \
             --source . --commit "$GITHUB_SHA" "${args[@]}" \
             --report "$RUNNER_TEMP/release.json"
+          if [[ "$OPERATION" == preflight ]]; then
+            az containerapp job show -g rg-clara -n clara-dev-release --output none
+            az containerapp job execution list -g rg-clara -n clara-dev-release --output none
+            az acr show -g rg-clara -n "$registry" --output none
+            image=$(jq -er .previousImage "$RUNNER_TEMP/release.json")
+            [[ "$image" == "$registry.azurecr.io/"*@sha256:* ]]
+            az acr repository show -n "$registry" --image "${image#*/}" --output none
+          fi
           jq -r '[.status, .sourceCommit, .previousRevision, .readyRevision, .legalServerWrites] | @tsv' \
             "$RUNNER_TEMP/release.json" >> "$GITHUB_STEP_SUMMARY"
         shell: bash

@@ -246,7 +246,12 @@ class ReleaseTests(unittest.TestCase):
         response=unittest.mock.MagicMock()
         response.__enter__.return_value.status=200
         with tempfile.TemporaryDirectory() as t, patch.object(release,'az',side_effect=fake),patch.object(release,'urlopen',return_value=response) as health:
-            report=release.deploy(config,candidate,apply=True,report_path=Path(t)/'report.json')
+            with patch('builtins.print') as logged:
+                report=release.deploy(config,candidate,apply=True,report_path=Path(t)/'report.json',
+                                      backup_reference='private-restore-point')
+            self.assertEqual(json.loads((Path(t)/'report.json').read_text())['backupReference'], 'private-restore-point')
+            self.assertNotIn('private-restore-point', str(logged.call_args_list))
+            self.assertNotIn(candidate, str(logged.call_args_list))
         self.assertEqual(report['status'],'PASS')
         self.assertTrue(report['protectedConfigurationUnchanged'])
         self.assertEqual(report['readyRevision'],app['properties']['latestReadyRevisionName'])

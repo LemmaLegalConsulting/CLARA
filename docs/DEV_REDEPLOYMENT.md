@@ -105,19 +105,40 @@ are the only edits, so a newly generated signature uses the reviewed profile.
 
 ## GitHub Actions on release branches
 
-Use a protected `cle-dev` environment restricted to a reviewed release branch.
-Set environment variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
-`AZURE_SUBSCRIPTION_ID` for the federated deployment identity and the environment
-secret `CLE_DEV_TARGET_JSON` to the private target configuration described above.
-The workflow sets `existing_release_job_only` to true so it can use a scoped
-job assignment without listing or creating jobs.
+Restrict the GitHub `cle-dev` environment to the exact approved release branch
+and require a reviewer. Check the workflow, release script, Dockerfile and
+commit before approving since deployed code runs with the app's identity.
+For a new branch, review and update the branch policy first. Grant a dedicated
+deployment identity OIDC federation for this repository's **environment**
+subject only. Match the repository's current subject format including numeric
+IDs where enabled. Use issuer `https://token.actions.githubusercontent.com`
+and audience `api://AzureADTokenExchange`.
+
+Scope Container Apps Contributor to the dev app, Container Apps Jobs
+Contributor to its existing manual release job, and Container Registry Tasks
+Contributor plus AcrPull to the build registry in legacy permissions mode.
+Keep the deployment identity separate from the app's runtime identity. It
+doesn't need resource group, main app, or direct vault access. The workflow
+forces `existing_release_job_only` to avoid listing or creating jobs.
+
+Use four environment secrets so the runner masks the values. Set
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` for the
+federated deployment identity and `CLE_DEV_TARGET_JSON` to the private
+target configuration above. Include all four expected mount paths and the
+five required secret reference names. Never give GitHub application secrets,
+database passwords or a LegalServer token.
 
 On a `feature-cle-release-*` branch a regular push runs verification only.
 Start a commit title with `[cle-dev preflight] ` followed by a description to
-check Azure sign-in, registry and job visibility, and the app configuration.
+check Azure sign-in, the running image in the registry, release job and
+execution visibility, and the app configuration. This performs reads only.
+Only a reviewed deployment exercises build, job start and app update rights.
 Use `[cle-dev deploy] ` for an explicitly reviewed image update. Approve the
 exact commit in the environment review after verification. A push never
 applies pending migrations. Manual dispatch, once registered on the default
 branch, defaults to preflight. Select deploy and supply a verified backup
-reference only for reviewed migrations. Check the job summary for the
-commit and revisions. Keep the private rollback report in the operator checkpoint.
+reference only for reviewed migrations. Use an opaque reference since dispatch
+inputs can be visible publicly. Record the old revision and digest in the
+private operator checkpoint before approving deployment. The ephemeral runner
+deletes its report. Check the job summary for the commit and revisions and
+record the new digest from Azure. Never post the private report as an artifact.

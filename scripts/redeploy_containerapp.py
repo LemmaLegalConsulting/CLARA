@@ -310,7 +310,7 @@ def deploy(config, image, *, apply=False, migrate=False, backup_reference='', re
                 raise RuntimeError('Health/readiness check failed')
     report.update(status='PASS', readyRevision=revision, protectedConfigurationUnchanged=True, healthz=200, readyz=200)
     save_report(report_path, report)
-    print('REDEPLOY PASS ' + json.dumps(report), flush=True)
+    print('REDEPLOY PASS: protected configuration, revision and health checks verified', flush=True)
     return report
 
 
