@@ -5,7 +5,7 @@ import re
 import uuid
 import zipfile
 
-from docxtpl import DocxTemplate
+from docform import DocxTemplate
 from jinja2 import ChainableUndefined, UndefinedError
 from lxml import etree
 
