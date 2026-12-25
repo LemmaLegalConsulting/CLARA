@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { checkpointFromWorkspace, planChanged, sessionChanges } from "../src/state/sessionCheckpoint.js";
+import { authorProfileForSavedSession, checkpointFromWorkspace, planChanged, sessionChanges } from "../src/state/sessionCheckpoint.js";
 import { hydrateSavedSession } from "../src/state/resumeWorkspace.js";
 import { leavesSavedWork, saveStatus } from "../src/state/unsavedGuard.js";
 
@@ -88,4 +88,22 @@ test("an advice letter is its own piece of saved work", () => {
   assert.equal(leavesSavedWork("/advice-letters/26-0222/drafts/118", "/advice-letters/26-0222/drafts/118/history"), false);
   assert.equal(leavesSavedWork("/advice-letters/26-0222/drafts/118", "/advice-letters/26-0222/drafts/119"), true);
   assert.equal(leavesSavedWork("/advice-letters/26-0222/drafts/118", "/drafting/26-0222"), true);
+});
+
+
+test("a legacy session inherits signed-in author defaults without false unsaved work", () => {
+  const defaults = { displayName: "Synthetic Advocate", signoff: "Respectfully submitted,", barNumber: "TEST-ONLY" };
+  const ws = { ...hydrateSavedSession(SESSION), authorProfile: authorProfileForSavedSession(null, defaults) };
+  assert.deepEqual(sessionChanges(SESSION, ws, { defaultAuthorProfile: defaults }), []);
+  assert.deepEqual(sessionChanges(SESSION, { ...ws, authorProfile: { ...ws.authorProfile, barNumber: "" } }, { defaultAuthorProfile: defaults }), ["authorProfile"]);
+});
+
+test("a partial saved profile inherits defaults, but explicit blank fields stay blank", () => {
+  const defaults = { displayName: "Current Advocate", signoff: "Respectfully submitted,", barNumber: "TEST-ONLY" };
+  const saved = { ...SESSION, authorProfile: { displayName: "Saved Advocate", barNumber: "" } };
+  const authorProfile = authorProfileForSavedSession(saved.authorProfile, defaults);
+  assert.deepEqual(authorProfile, { displayName: "Saved Advocate", signoff: "Respectfully submitted,", barNumber: "" });
+  const ws = { ...hydrateSavedSession(saved), authorProfile };
+  assert.deepEqual(sessionChanges(saved, ws, { defaultAuthorProfile: defaults }), []);
+  assert.deepEqual(sessionChanges(saved, { ...ws, authorProfile: { ...authorProfile, barNumber: "NEW-TEST" } }, { defaultAuthorProfile: defaults }), ["authorProfile"]);
 });

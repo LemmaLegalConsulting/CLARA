@@ -2,6 +2,8 @@ name: CLE dev release
 on:
   push:
     branches: ['feature-cle-release-*']
+  pull_request:
+    branches: ['feature-cle-release-20261221']
   workflow_dispatch:
     inputs:
       operation:
@@ -52,14 +54,22 @@ jobs:
           npm ci
           npm test
           npm run build
+      - name: Install Chromium for screen smoke checks
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Screen smoke checks
+        working-directory: frontend
+        run: npm run test:smoke
 
   deploy:
     if: >-
-      startsWith(github.ref, 'refs/heads/feature-cle-release-') &&
+      github.ref == 'refs/heads/feature-cle-release-20261221' &&
       (github.event_name == 'workflow_dispatch' ||
-       startsWith(github.event.head_commit.message, '[cle-dev identity] ') ||
-       startsWith(github.event.head_commit.message, '[cle-dev preflight] ') ||
-       startsWith(github.event.head_commit.message, '[cle-dev deploy] '))
+       (github.event_name == 'push' &&
+        (startsWith(github.event.head_commit.message, '[cle-dev identity] ') ||
+         startsWith(github.event.head_commit.message, '[cle-dev preflight] ') ||
+         startsWith(github.event.head_commit.message, '[cle-dev deploy] ') ||
+         vars.CLE_DEV_AUTODEPLOY == 'true')))
     needs: verify
     runs-on: ubuntu-latest
     environment: cle-dev
@@ -85,7 +95,9 @@ jobs:
           TARGET: ${{ secrets.CLE_DEV_TARGET_JSON }}
           EXPECTED_TENANT: ${{ secrets.AZURE_TENANT_ID }}
           EXPECTED_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          OPERATION: ${{ inputs.operation || (startsWith(github.event.head_commit.message, '[cle-dev deploy] ') && 'deploy') || (startsWith(github.event.head_commit.message, '[cle-dev identity] ') && 'identity') || 'preflight' }}
+          # Explicit diagnostic prefixes take priority over automatic rollout.
+          # Pushes never supply a backup reference or request schema migrations.
+          OPERATION: ${{ inputs.operation || (startsWith(github.event.head_commit.message, '[cle-dev identity] ') && 'identity') || (startsWith(github.event.head_commit.message, '[cle-dev preflight] ') && 'preflight') || ((startsWith(github.event.head_commit.message, '[cle-dev deploy] ') || vars.CLE_DEV_AUTODEPLOY == 'true') && 'deploy') || 'preflight' }}
           BACKUP: ${{ inputs.backup_reference }}
         run: |
           umask 077

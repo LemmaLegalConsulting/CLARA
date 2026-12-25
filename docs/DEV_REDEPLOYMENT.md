@@ -128,7 +128,7 @@ target configuration above. Include all four expected mount paths and the
 five required secret reference names. Never give GitHub application secrets,
 database passwords or a LegalServer token.
 
-On a `feature-cle-release-*` branch a regular push runs verification only.
+On the approved `feature-cle-release-20261221` branch, a regular push runs verification only until the repository variable `CLE_DEV_AUTODEPLOY` is explicitly set to `true`. Pull requests run verification without Azure login or deployment. Before enabling the variable, protect the release branch (required `verify` CI, reviewed PRs, no unreviewed direct pushes), keep the `cle-dev` environment restricted to this exact branch, approve and pass both Azure identity and read-only preflight, and verify the first image-only rollout with the existing reviewer gate. Only then remove the reviewer requirement from the **cle-dev** environment to allow unattended image-only Dev updates. Leave pilot approval intact. Ordinary pushes never apply schema migrations; a pending migration stops before image rollout. Retain the manual diagnostic prefixes below.
 Use `[cle-dev identity] ` followed by a description to verify only the
 federated sign-in, selected tenant and subscription, and read access to the
 image repository. This is useful while app and job permissions are pending.
@@ -145,3 +145,7 @@ inputs can be visible publicly. Record the old revision and digest in the
 private operator checkpoint before approving deployment. The ephemeral runner
 deletes its report. Check the job summary for the commit and revisions and
 record the new digest from Azure. Never post the private report as an artifact.
+
+## CLE pilot promotion
+
+The CLE client pilot is a different Container App, hostname and database. The Dev workflow is not authorized to touch it. Do not change the Dev target configuration to point at the pilot. Promote only an immutable release digest that has passed the Dev release guards, full tests and application-level acceptance, with a separate pilot-scoped federated identity and environment requiring explicit reviewer approval. Record the pilot's actual deployed source/digest, database, LegalServer site, protected configuration, rollback image, verified backup where applicable, and health/readiness on the client hostname before activation. Do not use a rebuild of a mutable tag as evidence that the same image passed Dev, and do not change integration settings, customer data, or LegalServer writeback as part of a dependency-only release.
