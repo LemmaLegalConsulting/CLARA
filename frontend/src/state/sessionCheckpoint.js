@@ -42,9 +42,20 @@ function comparableAuthor(profile) {
     .sort(([left], [right]) => left.localeCompare(right)));
 }
 
-export function sessionChanges(session, ws, { defaultTemplateId = null } = {}) {
+// A legacy or partial saved author profile inherits the same signed-in defaults
+// the form displays. It must not look dirty just because the defaults are
+// nonempty (for example, the signoff). Explicit saved blanks still override.
+export function authorProfileForSavedSession(savedProfile, defaultAuthorProfile = {}) {
+  return { ...defaultAuthorProfile, ...(savedProfile || {}) };
+}
+
+export function sessionChanges(session, ws, { defaultTemplateId = null, defaultAuthorProfile = {} } = {}) {
   if (!session) return [];
-  const saved = checkpointFromWorkspace(hydrateSavedSession(session, { defaultTemplateId }));
+  const snapshot = hydrateSavedSession(session, { defaultTemplateId });
+  const saved = checkpointFromWorkspace({
+    ...snapshot,
+    authorProfile: authorProfileForSavedSession(snapshot.authorProfile, defaultAuthorProfile),
+  });
   const current = checkpointFromWorkspace(ws);
   return TRACKED.filter((field) => field === "authorProfile"
     ? !same(comparableAuthor(saved[field]), comparableAuthor(current[field]))

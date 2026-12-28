@@ -122,15 +122,63 @@ def release_job(app, image, migrate=False):
         'template': {'containers': [container], 'volumes': copy.deepcopy(p['template'].get('volumes', []))}}}
 
 
+def _preflight_read_label(config, args):
+    if args == ('account', 'show'):
+        return 'subscription-account-read'
+    if args == ('containerapp', 'show', '-g', config['resource_group'], '-n', config['app_name']):
+        return 'dev-containerapp-read'
+    return None
+
+
+def _cli_error_category(stderr):
+    # Classify in memory. Only fixed labels may leave this function.
+    message = (stderr or '').casefold()
+    if any(marker in message for marker in (
+        'authorizationfailed', 'authenticationfailed', 'forbidden', 'unauthorized',
+        'insufficient privileges', 'does not have authorization',
+    )):
+        return 'authorization'
+    if any(marker in message for marker in (
+        'resourcegroupnotfound', 'resourcenotfound', 'parentresourcenotfound', 'subscriptionnotfound',
+        'subscription was not found', 'subscription does not exist', 'could not be found',
+    )):
+        return 'missing-target'
+    if any(marker in message for marker in (
+        'unrecognized arguments', 'misspelled or not recognized', 'no module named',
+        'not a recognized command', 'extension is not installed',
+    )):
+        return 'command/version'
+    return 'other'
+
+
 def az(config, *args):
+    label = _preflight_read_label(config, args)
     command = [shutil.which('az') or 'az', *args, '--subscription', config['subscription_id'], '--only-show-errors', '-o', 'json']
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
+        if label:
+            raise RuntimeError(f'{label}: failed (other)') from None
         raise RuntimeError('Azure CLI operation timed out; inspect checkpoint/current state before retrying') from None
+    except FileNotFoundError:
+        if label:
+            raise RuntimeError(f'{label}: failed (command/version)') from None
+        raise
     if result.returncode:
+        if label:
+            raise RuntimeError(f'{label}: failed ({_cli_error_category(result.stderr)})')
         raise RuntimeError('Azure CLI operation failed; diagnostic omitted to avoid exposing configuration')
-    return json.loads(result.stdout) if result.stdout.strip() else None
+    try:
+        value = json.loads(result.stdout) if result.stdout.strip() else None
+    except json.JSONDecodeError:
+        if label:
+            raise RuntimeError(f'{label}: failed (other)') from None
+        raise
+    if label:
+        if not isinstance(value, dict):
+            raise RuntimeError(f'{label}: failed (other)')
+        print(f'{label}: succeeded', flush=True)
+    return value
 
 
 def save_report(path, report):

@@ -83,7 +83,7 @@ import { useSavedSessions } from "./hooks/useSavedSessions.js";
 import { SavedSessionList } from "./components/SavedSessionList.jsx";
 import { DraftJobProgress } from "./components/DraftJobProgress.jsx";
 import { activeDraft, draftWorkspaceReducer, hasUnsavedDocuments, initialDraftWorkspace } from "./state/draftWorkspace.js";
-import { checkpointFromWorkspace, planChanged, sessionChanges } from "./state/sessionCheckpoint.js";
+import { authorProfileForSavedSession, checkpointFromWorkspace, planChanged, sessionChanges } from "./state/sessionCheckpoint.js";
 import { leavesSavedWork, saveStatus } from "./state/unsavedGuard.js";
 import { SaveStatusBar } from "./components/SaveStatusBar.jsx";
 import { UnsavedChangesDialog } from "./components/UnsavedChangesDialog.jsx";
@@ -552,7 +552,7 @@ export function App() {
     setGoalSuggestions([]);
     setSelectedGoalSuggestionId("");
     setOutline(null);
-    if (snapshot.authorProfile) setDraftAuthorProfile((current) => ({ ...current, ...snapshot.authorProfile }));
+    setDraftAuthorProfile(authorProfileForSavedSession(snapshot.authorProfile, { ...emptyAuthorProfile, ...(auth?.profile || {}) }));
     restoredSelectionRef.current = {
       matterId: saved.matter?.id,
       selectedFactIds: snapshot.selectedFactIds,
@@ -621,7 +621,7 @@ export function App() {
     authorProfile: draftAuthorProfile,
   };
   const changedSessionFields = sessionInMemory
-    ? sessionChanges(session, workspaceSnapshot, { defaultTemplateId: defaultTemplateIdRef.current })
+    ? sessionChanges(session, workspaceSnapshot, { defaultTemplateId: defaultTemplateIdRef.current, defaultAuthorProfile: { ...emptyAuthorProfile, ...(auth?.profile || {}) } })
     : [];
   const planDirty = sessionInMemory && planChanged(session, draftPlan);
   const sessionDirty = changedSessionFields.length > 0 || planDirty;
