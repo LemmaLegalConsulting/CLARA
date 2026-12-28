@@ -34,6 +34,46 @@ def fixture():
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_preflight_diagnostic_emits_only_fixed_operation_and_category(self):
+        config, app = fixture()
+        commands = [
+            (('account', 'show'), 'subscription-account-read'),
+            (('containerapp', 'show', '-g', config['resource_group'], '-n', config['app_name']), 'dev-containerapp-read'),
+        ]
+        secret = 'SYNTHETIC_SENSITIVE_ID'
+        for args, label in commands:
+            for stderr, category in (
+                ('AuthorizationFailed: ' + secret, 'authorization'),
+                ('ResourceNotFound: ' + secret, 'missing-target'),
+                ('unrecognized arguments: ' + secret, 'command/version'),
+                ('Unexpected failure: ' + secret, 'other'),
+            ):
+                with self.subTest(label=label, category=category):
+                    result = subprocess.CompletedProcess(['az'], 1, stdout=secret, stderr=stderr)
+                    with patch.object(release.subprocess, 'run', return_value=result), patch('builtins.print') as logged:
+                        with self.assertRaises(RuntimeError) as error:
+                            release.az(config, *args)
+                    self.assertEqual(str(error.exception), f'{label}: failed ({category})')
+                    logged.assert_not_called()
+                    self.assertNotIn(secret, str(error.exception))
+            with patch.object(release.subprocess, 'run', return_value=subprocess.CompletedProcess(['az'], 0, stdout=json.dumps(app), stderr=secret)), patch('builtins.print') as logged:
+                self.assertEqual(release.az(config, *args), app)
+                logged.assert_called_once_with(f'{label}: succeeded', flush=True)
+            for bad_stdout in ('', secret, '[]'):
+                with patch.object(release.subprocess, 'run', return_value=subprocess.CompletedProcess(['az'], 0, stdout=bad_stdout, stderr=secret)), patch('builtins.print') as logged:
+                    with self.assertRaises(RuntimeError) as error:
+                        release.az(config, *args)
+                    self.assertEqual(str(error.exception), f'{label}: failed (other)')
+                    logged.assert_not_called()
+
+    def test_unrelated_cli_failure_remains_redacted(self):
+        config, _ = fixture()
+        result = subprocess.CompletedProcess(['az'], 1, stdout='private', stderr='AuthorizationFailed: private')
+        with patch.object(release.subprocess, 'run', return_value=result):
+            with self.assertRaises(RuntimeError) as error:
+                release.az(config, 'containerapp', 'update', '-n', config['app_name'])
+        self.assertEqual(str(error.exception), 'Azure CLI operation failed; diagnostic omitted to avoid exposing configuration')
+
     def test_image_and_suffix_change_preserves_protected_configuration(self):
         _, before = fixture()
         after = copy.deepcopy(before)
