@@ -2,6 +2,23 @@
 // Keep this focused on framework-level tokens. App-specific layout overrides
 // belong in app.css and bux.css.
 
+@use "sass:color";
+@use "sass:math";
+
+// Bootstrap 5.3 uses the integer RGB helpers removed in Sass 2 for its
+// theme variables and contrast calculations. Remove when Bootstrap migrates.
+@function red($color) {
+  @return math.round(color.channel($color, "red", $space: rgb));
+}
+
+@function green($color) {
+  @return math.round(color.channel($color, "green", $space: rgb));
+}
+
+@function blue($color) {
+  @return math.round(color.channel($color, "blue", $space: rgb));
+}
+
 @import "bootstrap/scss/functions";
 
 $bux-scarlet: #ba0c2f;
