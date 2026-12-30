@@ -1,5 +1,4 @@
 from apps.sources.sharepoint_http import graph_errors
-from django.db import models
 from django.http import JsonResponse
 from django.http import FileResponse
 
@@ -29,47 +28,18 @@ from apps.sources.library import (
     filter_chunks,
     find_document,
     library_documents,
-    load_manifest,
-    manifest_paths,
     section_tree,
 )
-from apps.sources.models import ManagedSourceChunk, RetrievedDocument, UserResource
+from apps.sources.models import RetrievedDocument, UserResource
 from apps.sources.ordinances import document_notices, coverage as ordinance_coverage, dataset as ordinance_dataset, dataset_names, cross_references
 from apps.sources.augmentation import augmented_search
+from apps.sources.passages import content_chunk, managed_chunk, source_text
 from apps.sources.registry import connector_registry
 from apps.sources.selection import automatic_source_selection, source_decision_with_counts, source_kinds
 
 
 def _truthy(value):
     return str(value).lower() in {"1", "true", "yes", "on"}
-
-
-def _source_text(path):
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return ""
-    marker = "## Source text"
-    return text.split(marker, 1)[-1].strip() if marker in text else text.strip()
-
-
-def _content_chunk(document_slug, chunk_id):
-    for manifest_path in manifest_paths():
-        manifest = load_manifest(manifest_path)
-        if not manifest:
-            continue
-        if manifest.get("document_slug") != document_slug:
-            continue
-        for item in manifest.get("chunks", []):
-            item_id = str(item.get("id"))
-            requested_id = str(chunk_id)
-            if item_id != requested_id and item_id != requested_id.lstrip("0"):
-                continue
-            chunk_path = manifest_path.parent / item["file"]
-            if not chunk_path.is_file():
-                continue
-            return manifest_path, manifest, item, chunk_path
-    return None
 
 
 def _content_file(source_path):
@@ -162,7 +132,7 @@ def library_document(request, document_slug):
 def content_source(request, document_slug, chunk_id):
     if request.method != "GET":
         return method_not_allowed(["GET"])
-    resolved = _content_chunk(document_slug, chunk_id)
+    resolved = content_chunk(document_slug, chunk_id)
     if not resolved:
         return JsonResponse({"error": "Content source not found"}, status=404)
     _manifest_path, manifest, item, chunk_path = resolved
@@ -184,7 +154,7 @@ def content_source(request, document_slug, chunk_id):
             "url": item.get("url", ""),
             "effectiveDate": item.get("effective_date", ""),
             "jurisdiction": manifest.get("jurisdiction", ""),
-            "sourceText": _source_text(chunk_path),
+            "sourceText": source_text(chunk_path),
         }
     })
 
@@ -193,7 +163,7 @@ def content_source(request, document_slug, chunk_id):
 def content_source_pdf(request, document_slug, chunk_id):
     if request.method != "GET":
         return method_not_allowed(["GET"])
-    resolved = _content_chunk(document_slug, chunk_id)
+    resolved = content_chunk(document_slug, chunk_id)
     if not resolved:
         return JsonResponse({"error": "Content source not found"}, status=404)
     _manifest_path, manifest, item, _chunk_path = resolved
@@ -205,24 +175,11 @@ def content_source_pdf(request, document_slug, chunk_id):
     return allow_document_framing(response)
 
 
-def _managed_chunk(source_id, ordinal):
-    return (
-        ManagedSourceChunk.objects
-        .filter(
-            version__source_id=source_id, ordinal=ordinal,
-            version__source__state="published",
-            version__source__current_version_id=models.F("version_id"),
-        )
-        .select_related("version", "version__source")
-        .first()
-    )
-
-
 @api_login_required
 def managed_source(request, source_id, ordinal):
     if request.method != "GET":
         return method_not_allowed(["GET"])
-    chunk = _managed_chunk(source_id, ordinal)
+    chunk = managed_chunk(source_id, ordinal)
     if not chunk:
         return JsonResponse({"error": "Managed source chunk not found"}, status=404)
     source = chunk.version.source
@@ -243,7 +200,7 @@ def managed_source(request, source_id, ordinal):
 def managed_source_pdf(request, source_id, ordinal):
     if request.method != "GET":
         return method_not_allowed(["GET"])
-    chunk = _managed_chunk(source_id, ordinal)
+    chunk = managed_chunk(source_id, ordinal)
     if not chunk or chunk.version.content_type != "application/pdf" or not chunk.version.published_source_key:
         return JsonResponse({"error": "No published PDF is available for this source."}, status=404)
     from apps.core.storage import PUBLISHED, get_document_storage
@@ -284,7 +241,7 @@ def content_source_related(request, document_slug, chunk_id):
     """Authorities that bear on one chunk, both outward and inbound."""
     if request.method != "GET":
         return method_not_allowed(["GET"])
-    if not _content_chunk(document_slug, chunk_id):
+    if not content_chunk(document_slug, chunk_id):
         return JsonResponse({"error": "Content source not found"}, status=404)
     return JsonResponse({"related": cross_references(document_slug, chunk_id)})
 

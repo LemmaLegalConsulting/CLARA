@@ -389,3 +389,210 @@ test("archive history can be retried and a superseded read cannot replace it", a
   await expect(page.getByText(/History for shelf (11|12)\./)).toHaveCount(0);
   expect(secondReads).toBe(2);
 });
+
+test("case command results reopen a resolved review without reloading the workspace", async ({ page }) => {
+  await stubServer(page, { signedIn: "advocate", canOpen: () => true });
+  const reviewId = "9c9830c4-b96c-4c06-b2dc-7a8a97fb94fe";
+  const target = { draftId: 7, sessionId: 184, key: "facts", index: 0, revision: 1, sessionRevision: 2,
+    title: "Sample answer", label: "Facts", paragraph: "Sample saved paragraph." };
+  const entry = { id: 2, role: "assistant", content: "Review complete.", review: {
+    id: reviewId, target, status: "complete", scope: "selected", currentRevision: 2, currentSessionRevision: 2,
+    proposal: { id: 12, status: "rejected" }, result: { passages: [], gaps: [], citations: [], trace: [], inventoryCount: 0 },
+  } };
+  const messages = [];
+  const commands = { "/reviews": "My pending paragraph decisions" };
+  await page.route("**/api/cases/MID-1/chat/**", async route => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      const body = req.postDataJSON();
+      expect(body.content).toBe("/reviews");
+      expect(body.requestId).toBeTruthy();
+      const inventory = { total: 1, items: [{ kind: "review", threadId: 8, reviewId, label: "Sample answer · paragraph 1" }] };
+      messages.push({ role: "assistant", content: "Found a pending decision.", inventory });
+      return route.fulfill({ json: { threadId: 8, message: "Found a pending decision.", inventory } });
+    }
+    return route.fulfill({ json: { commands, currentThreadId: 8, threadId: 8, threads: [],
+      messages: new URL(req.url()).searchParams.has("threadId") ? [entry, ...messages] : messages } });
+  });
+  await page.goto("/chat/26-0001");
+  await page.evaluate(() => { window.workspaceNavigationMarker = "same document"; });
+  await page.getByText("Case chat commands", { exact: true }).click();
+  await page.getByRole("button", { name: "/reviews · My pending paragraph decisions" }).click();
+  await page.getByRole("link", { name: "Sample answer · paragraph 1" }).click();
+  await expect(page).toHaveURL(new RegExp("/threads/8#review-" + reviewId + "$"));
+  const card = page.getByRole("region", { name: "Paragraph review" });
+  await expect(card).toContainText("Sample saved paragraph.");
+  await expect(card.getByRole("button", { name: "Apply edit" })).toHaveCount(0);
+  expect(await page.evaluate(() => window.workspaceNavigationMarker)).toBe("same document");
+});
+
+test("a running paragraph check polls its stage and can be stopped after reopening the thread", async ({ page }) => {
+  await stubServer(page, { signedIn: "advocate", canOpen: () => true });
+  const reviewId = "fdf029bb-59b0-48b3-9cce-388750fe1c01";
+  let stopped = false;
+  let threadReads = 0;
+  let progressReads = 0;
+  await page.route("**/api/cases/MID-1/chat/**", async route => {
+    const req = route.request();
+    const params = new URL(req.url()).searchParams;
+    if (req.method() === "POST") {
+      const body = req.postDataJSON();
+      expect(body.action).toBe("stop_review");
+      expect(body.reviewId).toBe(reviewId);
+      expect(String(body.threadId)).toBe("8");
+      stopped = true;
+      return route.fulfill({ json: { status: "cancelled" } });
+    }
+    if (params.has("reviewProgress")) {
+      expect(params.get("reviewProgress")).toBe(reviewId);
+      expect(params.get("threadId")).toBe("8");
+      progressReads++;
+      return route.fulfill({ json: { id: reviewId, status: "running", stage: "Reading a source passage", refreshThread: false } });
+    }
+    threadReads++;
+    const review = { id: reviewId, scope: "selected", status: stopped ? "cancelled" : "running",
+      target: { draftId: 7, sessionId: 184, key: "facts", index: 0, revision: 1, sessionRevision: 2,
+        label: "Facts", title: "Test draft", paragraph: "Sample saved paragraph." },
+      currentRevision: 1, currentSessionRevision: 2, progress: "Reading the saved paragraph", result: {} };
+    return route.fulfill({ json: { messages: [{ role: "assistant", content: stopped ? "This paragraph review was stopped." : "Reviewing.", review }],
+      currentThreadId: 8, threadId: 8, threads: [] } });
+  });
+  await page.goto("/chat/26-0001/threads/8");
+  await expect(page.getByRole("region", { name: "Paragraph review" })).toContainText("Reading a source passage");
+  expect(progressReads).toBeGreaterThan(0);
+  const readsBeforeStop = threadReads;
+  await page.getByRole("button", { name: "Stop review" }).click();
+  await expect(page.getByText("This paragraph review was stopped.", { exact: true })).toBeVisible();
+  expect(threadReads).toBe(readsBeforeStop + 1);
+  await page.reload();
+  await expect(page.getByText("This paragraph review was stopped.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop review" })).toHaveCount(0);
+});
+
+test("an implicit current chat stays bound to its displayed thread when another window archives it", async ({ page }) => {
+  await stubServer(page, { signedIn: "advocate", canOpen: () => true });
+  const reviewId = "88c79931-db6e-43c5-a3dc-06c5866590f8";
+  let archived = false;
+  const posts = [];
+  await page.route("**/api/cases/MID-1/chat/**", async route => {
+    const req = route.request();
+    const params = new URL(req.url()).searchParams;
+    if (req.method() === "POST") { posts.push(req.postDataJSON()); return route.fulfill({ json: {} }); }
+    if (params.get("reviewProgress")) {
+      archived = true;
+      return route.fulfill({ json: { id: reviewId, status: "cancelled", refreshThread: true } });
+    }
+    const currentThreadId = archived ? 9 : 8;
+    const threadId = Number(params.get("threadId")) || currentThreadId;
+    const review = { id: reviewId, scope: "selected", status: archived ? "cancelled" : "running", result: {},
+      target: { draftId: 7, sessionId: 184, key:"facts", index:0, revision:1, title:"Sample", label:"Facts", paragraph:"Old paragraph." } };
+    return route.fulfill({ json: { threads: [], threadId, currentThreadId,
+      messages: threadId === 8 ? [{ role:"assistant", content:"First thread", review }] : [{ role:"assistant", content:"Second thread" }] } });
+  });
+  await page.goto("/chat/26-0001");
+  await expect(page.getByRole("alert")).toContainText("conversation changed in another window");
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "New chat", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Clear", exact: true })).toBeDisabled();
+  await expect(page.getByText("First thread", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open the current chat", exact: true }).click();
+  await expect(page.getByText("Second thread", { exact: true })).toBeVisible();
+  await expect(page.getByText("First thread", { exact: true })).toHaveCount(0);
+  expect(posts).toEqual([]);
+});
+
+test("find prepares the composer and displays a saved literal excerpt before any draft exists", async ({ page }) => {
+  await stubServer(page, { signedIn: "advocate", canOpen: () => true });
+  const commands = { "/find": "Find a phrase in local case evidence" };
+  const evidenceSearch = { hits: [{ documentId: "note1", kind: "case_note", title: "Synthetic receipt",
+    dateLabel: "Posted: 2024-03-01", startCharacter: 12, endCharacter: 16,
+    before: "<i>Tenant: ", match: "March", after: "</i>"}] };
+  const messages = [];
+  await page.route("**/api/cases/MID-1/chat/**", async route => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      expect(req.postDataJSON().content).toBe("/find March");
+      messages.push({ role: "assistant", content: "Found a match.", evidenceSearch });
+      return route.fulfill({ json: { threadId: 6, message: "Found a match.", evidenceSearch } });
+    }
+    return route.fulfill({ json: { commands, currentThreadId: 6, threadId: 6, threads: [], messages } });
+  });
+  await page.goto("/chat/26-0001");
+  const input = page.getByRole("textbox", { name: "Message", exact: true });
+  await input.fill("March");
+  await page.getByText("Case chat commands", { exact: true }).click();
+  await page.getByRole("button", { name: /^\/find ·/ }).click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("/find March");
+  expect(messages).toEqual([]);
+  await input.press("Enter");
+  await expect(page.locator("blockquote mark")).toHaveText("March");
+  await page.reload();
+  await expect(page.locator("blockquote")).toHaveText("<i>Tenant: March</i>");
+  await expect(page.locator("blockquote i")).toHaveCount(0);
+  await expect(page.getByText(/Characters 12–16/)).toBeVisible();
+});
+
+test("a command retried after New chat gets a new request ID", async ({ page }) => {
+  await stubServer(page, { signedIn: "advocate", canOpen: () => true });
+  const commands = { "/drafts": "Find saved drafts" };
+  const ids = [];
+  await page.route("**/api/cases/MID-1/chat/**", async route => {
+    const req = route.request();
+    if (req.method() === "GET") return route.fulfill({ json: { messages: [], commands, threadId: 7, currentThreadId: 7 } });
+    const body = req.postDataJSON();
+    if (body.action === "new_thread") return route.fulfill({ json: { threads: [] } });
+    ids.push(body.requestId);
+    if (ids.length === 1) return route.abort("connectionreset");
+    return route.fulfill({ json: { threadId: 8, message: "Current draft list." } });
+  });
+  await page.goto("/chat/26-0001");
+  const input = page.getByLabel("Message", { exact: true });
+  await input.fill("/drafts");
+  await input.press("Enter");
+  await expect(page.getByRole("button", { name: "New chat", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await input.fill("/drafts");
+  await input.press("Enter");
+  await expect(page.getByText("Current draft list.", { exact: true })).toBeVisible();
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).not.toBe(ids[1]);
+});
+
+test("a late evidence result cannot enter another matter's transcript", async ({ page }) => {
+  await stubServer(page, { signedIn: "advocate", canOpen: () => true });
+  const other = { ...CASE_A, id: "MID-2", routeCaseKey: "26-0002", caseNumber: "26-0002", client: "Second Client" };
+  await page.route("**/api/cases/by-route-key/**", route => {
+    const key = new URL(route.request().url()).searchParams.get("key");
+    return route.fulfill({ json: { case: key === other.routeCaseKey ? other : CASE_A } });
+  });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/api/cases/*/chat/**", async route => {
+    if (route.request().method() === "POST") {
+      await gate;
+      return route.fulfill({ json: { threadId: 9, message: "First matter private excerpt." } });
+    }
+    const second = route.request().url().includes("MID-2");
+    return route.fulfill({ json: { threadId: second ? 10 : 9, currentThreadId: second ? 10 : 9,
+      messages: [{ role: "assistant", content: second ? "Second matter transcript." : "First matter transcript." }] } });
+  });
+  await page.goto("/chat/26-0001");
+  await expect(page.getByText("First matter transcript.", { exact: true })).toBeVisible();
+  const posted = page.waitForRequest(req => req.method() === "POST" && req.url().includes("MID-1/chat/"));
+  await page.getByLabel("Message", { exact: true }).fill("/find evidence");
+  await page.getByLabel("Message", { exact: true }).press("Enter");
+  await posted;
+  const lateResponse = page.waitForResponse(response => response.request().method() === "POST" && response.url().includes("MID-1/chat/"));
+  try {
+    await page.evaluate(() => {
+      history.pushState({}, "", "/chat/26-0002");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await expect(page.getByText("Second matter transcript.", { exact: true })).toBeVisible();
+  } finally { release(); }
+  await (await lateResponse).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await expect(page.getByText("First matter private excerpt.", { exact: true })).toHaveCount(0);
+});

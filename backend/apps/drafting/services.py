@@ -12,8 +12,9 @@ from apps.drafting import operations, opposing_filing
 from apps.drafting.components import plain_text_from_sections, sync_components
 from apps.drafting.field_answers import resolve_field_requests
 from apps.drafting.packages import derive_relationships
+from apps.drafting.review_excerpts import check_selected_materials
 from apps.drafting.plan_snapshots import retain_saved_snapshots
-from apps.drafting.source_bindings import bind_current_versions
+from apps.drafting.source_bindings import bind_current_versions, selected_matter_facts
 from apps.drafting.models import DraftDocument
 from apps.matters.client_letter_context import letter_template_fields
 from apps.matters.document_context import chunk_text, custom_fields_inventory, get_case_documents, get_document_text, search_chunks, summarize_text
@@ -346,7 +347,7 @@ def _template_drafting_instructions(session, template, goal):
 
 
 def _document_item_for_template(session, template, recommendation=None):
-    fact_slugs = [fact.slug for fact in MatterFact.objects.filter(id__in=session.selected_fact_ids)]
+    fact_slugs = list(selected_matter_facts(session).values_list("slug", flat=True))
     selected_keys = drafting_ai.recommend_blocks(template, fact_slugs)
     selected_keys = selected_keys or [block.key for block in template.blocks.all()]
     missing_information = _plan_missing_information(session, template)
@@ -528,6 +529,7 @@ def create_or_update_plan(session, payload):
         session.selected_template_ids = active_template_ids(payload.get("selectedTemplateIds") or [])
     elif "templateId" in payload and payload.get("templateId"):
         session.selected_template_ids = active_template_ids([payload["templateId"]])
+    check_selected_materials(session)
     plan = _fallback_plan(session, allow_multiple=bool(payload.get("allowMultipleDocuments")))
     session.draft_plan = plan
     session.missing_information = missing_information_items(plan)
@@ -1185,7 +1187,7 @@ def recommend_goal_candidates(session, *, limit=5):
 
 
 def _selected_facts(session):
-    return list(MatterFact.objects.filter(id__in=session.selected_fact_ids).order_by("id"))
+    return list(selected_matter_facts(session))
 
 
 def support_query_for_session(session):
@@ -1391,6 +1393,7 @@ def augment_support_for_missing_information(session, *, missing_information=None
 
 
 def create_draft(session, *, template=None, block_keys=None, title=None, instructions=None, missing_by_block=None, missing_information=None, user=None, request=None):
+    check_selected_materials(session)
     augment_support_for_missing_information(
         session,
         missing_information=missing_information if missing_information is not None else session.missing_information,
@@ -1429,7 +1432,8 @@ def create_draft(session, *, template=None, block_keys=None, title=None, instruc
         editor_state={"format": "plain_text"},
     )
     sync_components(draft)
-    bind_current_versions(draft, facts=context.selected_facts, source_results=context.selected_sources)
+    bind_current_versions(draft, facts=context.selected_facts, source_results=context.selected_sources,
+                          curated_facts=context.selected_curated_facts)
     session.status = "draft_review"
     session.save()
     return draft
@@ -1504,6 +1508,7 @@ def regenerate_draft_block(draft, block_key, instruction=""):
         # A locked template block is still human-editable, but a redraft request
         # must not replace its maintained, case-bound wording with model prose.
         return draft
+    check_selected_materials(draft.session)
     context = regeneration_context(draft.session)
     body = drafting_ai.regenerate_section(section=section, context=context, instruction=instruction)
     operations.propose_and_apply(
@@ -1522,7 +1527,11 @@ def regenerate_draft_block(draft, block_key, instruction=""):
     blocks.pop(block_key, None)
     draft.editor_state = {"format": "lexical_blocks", "blocks": blocks}
     draft.save(update_fields=["editor_state", "updated_at"])
-    bind_current_versions(draft)
+    component = draft.components.get(stable_key=block_key, removed_at__isnull=True)
+    bind_current_versions(
+        draft, component_id=component.pk, facts=context.selected_facts,
+        source_results=context.selected_sources, curated_facts=context.selected_curated_facts,
+    )
     return draft
 
 

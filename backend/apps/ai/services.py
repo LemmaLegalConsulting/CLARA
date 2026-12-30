@@ -5,6 +5,7 @@ from django.conf import settings
 
 from apps.ai.openai_client import OpenAIBackendError, OpenAICompatibleClient
 from apps.ai.prompt_catalog import render_prompt
+from apps.drafting.review_excerpts import facts_for_drafting
 from apps.matters.client_letter_context import letter_template_fields
 from apps.sources.models import SourceConfiguration
 from apps.templates_app.placeholders import convert_text
@@ -32,6 +33,9 @@ class GenerationContext:
     # The other side's filing this document answers, from
     # apps.drafting.opposing_filing.prompt_context; None when it answers none.
     responding_to: dict | None = None
+
+    def __post_init__(self):
+        self.selected_curated_facts = facts_for_drafting(self.selected_curated_facts, getattr(self.matter, "pk", None))
 
 
 def responding_to_prompt(responding_to):
@@ -330,7 +334,16 @@ class ConstrainedDraftingService:
                     fact.source_label for fact in selected_facts if fact.source_label
                 )
             body = self.normalize_generated_text(body)
+            # An empty facts block is composed directly from the selected facts.
+            # Bind these exact inputs, including their original word locators.
+            composed_excerpts = []
+            if block.block_type == "facts" and not (block.body or "").strip() and block.ai_fill_mode != "constrained_generation":
+                composed_excerpts = [
+                    fact["id"] for fact in context.selected_curated_facts
+                    if str(fact.get("id", "")).startswith("review-excerpt:")
+                ]
             sections.append({
+                **({"curatedExcerptIds": composed_excerpts} if composed_excerpts else {}),
                 "key": block.key,
                 "label": block.label,
                 "body": body,

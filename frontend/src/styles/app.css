@@ -6856,3 +6856,26 @@ div.disclosure-body {
   flex: 1 1 100%;
   margin: 0;
 }
+
+.review-selection, .paragraph-review {
+  display: grid;
+  gap: .6rem;
+  padding: .85rem;
+  border-inline-start: 3px solid var(--bs-primary);
+  overflow-wrap: anywhere;
+}
+.review-selection label, .paragraph-review label { display: block; }
+.review-selection button, .paragraph-review button { justify-self: start; }
+.review-selection blockquote, .paragraph-review blockquote {
+  white-space: pre-wrap;
+  margin: 0;
+  padding: .5rem .75rem;
+  background: var(--bs-tertiary-bg);
+}
+.paragraph-review details small, .paragraph-review details a { display: block; }
+
+.evidence-search-results blockquote {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.3rem 0 0.8rem;
+}

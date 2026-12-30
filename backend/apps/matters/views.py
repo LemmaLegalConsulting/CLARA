@@ -1,4 +1,3 @@
-import json
 import mimetypes
 import re
 
@@ -7,15 +6,17 @@ from django.db.models import prefetch_related_objects
 from django.http import HttpResponse, JsonResponse
 from django.utils.http import content_disposition_header
 
+from apps.ai import case_commands, paragraph_runs
 from apps.ai.case_chat import case_chat_reply
 from apps.ai.chat_history import (
-    append_message,
+    ThreadChanged,
+    begin_case_reply,
     archive_current_conversation,
     clear_messages,
     conversation_list,
     current_conversation,
     is_current_thread,
-    messages_for_user,
+    save_case_reply,
     read_conversation,
 )
 from apps.ai.models import ChatConversation
@@ -734,48 +735,111 @@ def case_chat(request, matter_id):
     scope_key = str(matter.id)
     chat = {"user": request.user, "kind": ChatConversation.CASE, "scope_key": scope_key}
     if request.method == "GET":
+        if "reviewProgress" in request.GET:
+            try:
+                status = paragraph_runs.progress_snapshot(matter=matter, user=request.user,
+                            thread_id=request.GET.get("threadId"), run_id=request.GET["reviewProgress"])
+            except LookupError as exc:
+                return JsonResponse({"error": str(exc)}, status=404)
+            return JsonResponse(status, headers={"Cache-Control": "private, no-store"})
+        if "paragraph" in request.GET:
+            try:
+                selection = {"draftId": int(request.GET["draft"]), "index": int(request.GET["paragraph"]),
+                             "key": request.GET["section"], "revision": int(request.GET["revision"])}
+                _, target = paragraph_runs.resolve_selection(matter, selection)
+            except paragraph_runs.ReviewConflict as exc:
+                return JsonResponse({"error": str(exc), "conflict": "review"}, status=409)
+            except KeyError:
+                return JsonResponse({"error": "Incomplete paragraph reference."}, status=400)
+            except LookupError as exc:
+                return JsonResponse({"error": str(exc)}, status=404)
+            except (ValueError, OverflowError) as exc:
+                return JsonResponse({"error": str(exc)}, status=400)
+            return JsonResponse({"target": target})
         # Reading never creates a conversation, and a thread named in the URL
         # is that thread or a 404 -- never the current one standing in for it.
         try:
             conversation, messages = read_conversation(**chat, conversation_id=request.GET.get("threadId") or None)
         except LookupError:
             return JsonResponse({"error": "Chat thread not found"}, status=404)
+        paragraph_runs.attach_reviews(messages, conversation)
         current = current_conversation(**chat)
         return JsonResponse(
             {
                 "messages": messages,
+                "commands": case_commands.COMMANDS,
                 "threadId": conversation.id if conversation else None,
                 "currentThreadId": current.id if current else None,
                 "threads": conversation_list(**chat),
             }
         )
     if request.method == "DELETE":
-        if not is_current_thread(**chat, thread_id=request.GET.get("threadId")):
+        try:
+            clear_messages(**chat, thread_id=request.GET.get("threadId"))
+        except ThreadChanged:
             return _stale_thread()
-        clear_messages(**chat)
         return JsonResponse({"ok": True})
-    body = json.loads(request.body.decode("utf-8") or "{}")
+    body = json_body(request)
+    action = body.get("action")
+    if action is not None and action not in ("stop_review", "new_thread", "select_excerpt", "review_paragraph", "propose_wording"):
+        return JsonResponse({"error": "Unknown case chat action."}, status=400)
+    if action == "stop_review":
+        try:
+            paragraph_runs.stop(matter=matter, user=request.user, thread_id=body.get("threadId"),
+                                run_id=body.get("reviewId"))
+        except LookupError as exc:
+            return JsonResponse({"error": str(exc)}, status=404)
+        except ThreadChanged:
+            return _stale_thread()
+        except paragraph_runs.ReviewConflict as exc:
+            return JsonResponse({"error": str(exc), "conflict": "review"}, status=409)
+        return JsonResponse({"status": "cancelled"})
     if body.get("action") != "new_thread" and not is_current_thread(**chat, thread_id=body.get("threadId")):
         return _stale_thread()
+    if body.get("action") in ("review_paragraph", "propose_wording", "select_excerpt"):
+        try:
+            if body["action"] == "select_excerpt":
+                return JsonResponse(paragraph_runs.select_excerpt(matter=matter, user=request.user, body=body))
+            if body["action"] == "review_paragraph":
+                run = paragraph_runs.start(matter=matter, chat=chat, body=body)
+            else:
+                run = paragraph_runs.propose_wording(user=request.user, matter=matter,
+                                                    run_id=body.get("reviewId"), replacement=body.get("replacement"))
+        except LookupError as exc:
+            return JsonResponse({"error": str(exc)}, status=404)
+        except ThreadChanged:
+            return _stale_thread()
+        except paragraph_runs.ReviewConflict as exc:
+            return JsonResponse({"error": str(exc), "conflict": "review"}, status=409)
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+        return JsonResponse({"review": paragraph_runs.review_dict(run), "threadId": run.message.conversation_id},
+                            status=202 if run.status == "running" else 200)
     if body.get("action") == "new_thread":
-        archive_current_conversation(user=request.user, kind=ChatConversation.CASE, scope_key=scope_key)
+        try:
+            archive_current_conversation(**chat, expected_thread=body.get("threadId", ...))
+        except ThreadChanged:
+            return _stale_thread()
         return JsonResponse({"messages": [], "threads": conversation_list(user=request.user, kind=ChatConversation.CASE, scope_key=scope_key)})
-    content = str(body.get("content") or "").strip()
-    if not content:
-        supplied = body.get("messages") or []
-        content = str(supplied[-1].get("content") or "").strip() if supplied else ""
-    if not content:
+    content = body.get("content") or ""
+    if not content and isinstance(body.get("messages"), list) and body["messages"]:
+        last = body["messages"][-1]
+        content = last.get("content") if isinstance(last, dict) else ""
+    if not isinstance(content, str) or not (content := content.strip()):
         return JsonResponse({"error": "A chat message is required"}, status=400)
-    history = messages_for_user(user=request.user, kind=ChatConversation.CASE, scope_key=scope_key)
-    reply = case_chat_reply(matter=matter, messages=[*history, {"role": "user", "content": content}])
-    append_message(user=request.user, kind=ChatConversation.CASE, scope_key=scope_key, role="user", content=content)
-    append_message(
-        user=request.user,
-        kind=ChatConversation.CASE,
-        scope_key=scope_key,
-        role="assistant",
-        content=reply["message"],
-        metadata={"toolsUsed": reply.get("toolsUsed", []), "actions": reply.get("actions", [])},
-    )
-    current = current_conversation(**chat)
-    return JsonResponse({**reply, "threadId": current.id if current else None})
+    if case_commands.is_command(content):
+        try:
+            return JsonResponse(case_commands.run(matter=matter, chat=chat, content=content,
+                                thread_id=body.get("threadId", ...), request_id=body.get("requestId")))
+        except ThreadChanged:
+            return _stale_thread()
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+    try:
+        thread_id, anchor, model_history = begin_case_reply(**chat, thread_id=body.get("threadId", ...))
+        reply = case_chat_reply(matter=matter, messages=[*model_history, {"role": "user", "content": content}])
+        save_case_reply(**chat, thread_id=thread_id, last_message_id=anchor,
+                        question=content, reply=reply)
+    except ThreadChanged:
+        return _stale_thread()
+    return JsonResponse({**reply, "threadId": thread_id})

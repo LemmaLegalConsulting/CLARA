@@ -8,7 +8,11 @@ which component used which source, in which role, so validation can check the
 source type against the assertion instead of trusting a citation string.
 """
 
+import hashlib
+import json
+
 from apps.drafting.models import SourceBinding
+from apps.drafting.review_excerpts import excerpt_locator, source_locator
 
 
 # Support purposes come off the session's selected sources; roles are the
@@ -59,6 +63,7 @@ def _source_result_binding(version, source):
         label=str(source.get("title") or source.get("sourceLabel") or "")[:500],
         citation=str(source.get("citation") or "")[:500],
         locator={
+            **excerpt_locator(source),
             "url": source.get("url") or "",
             "sourceId": source.get("id") or "",
             "contentPath": (source.get("metadata") or {}).get("contentPath", ""),
@@ -92,11 +97,24 @@ def _template_source_binding(version, label):
     )
 
 
-def bindings_for_section(version, section, *, facts, source_results):
+def bindings_for_section(version, section, *, facts, source_results, curated_facts=()):
     """Derive the bindings implied by how a section was composed."""
     bindings = []
     if section.get("blockType") == "facts":
         bindings.extend(_fact_binding(version, fact) for fact in facts)
+    included = set(section.get("curatedExcerptIds") or [])
+    for fact in curated_facts:
+        if not str(fact.get("id", "")).startswith("review-excerpt:"):
+            continue
+        if version.origin != "ai" and (version.origin != "template" or fact["id"] not in included):
+            continue
+        locator = excerpt_locator(fact)
+        bindings.append(SourceBinding(
+            component_version=version, source_key=fact["id"], source_kind=fact.get("category", ""),
+            role="record_evidence", support_type="direct" if locator else "inference",
+            label=str(fact.get("title", ""))[:500], citation=str(fact.get("citation", ""))[:500],
+            locator=locator, excerpt=fact.get("text", ""),
+        ))
     if section.get("aiFillMode") == "constrained_generation":
         bindings.extend(_source_result_binding(version, source) for source in source_results)
 
@@ -129,30 +147,46 @@ def bindings_for_section(version, section, *, facts, source_results):
     return unique
 
 
-def bind_current_versions(draft, *, facts=None, source_results=None):
+def selected_matter_facts(session, *, lock=False):
+    from apps.matters.models import MatterFact
+
+    ids = [i for i in session.selected_fact_ids or [] if type(i) is int or (isinstance(i, str) and i.isdecimal())]
+    facts = MatterFact.objects.filter(matter_id=session.matter_id, id__in=ids).order_by("pk")
+    return facts.select_for_update() if lock else facts
+
+
+def selected_fact_digest(session, *, lock=False):
+    rows = selected_matter_facts(session, lock=lock).values_list("pk", "title", "text", "source_label")
+    return hashlib.sha256(json.dumps(list(rows), ensure_ascii=False).encode()).hexdigest()
+
+
+def bind_current_versions(draft, *, facts=None, source_results=None, curated_facts=(), component_id=None):
     """Record bindings for any current component version that has none yet.
 
     Versions are immutable, so a version that already has bindings is left
     alone; a regenerated component gets bindings for its new version.
     """
-    from apps.matters.models import MatterFact
-
     session = draft.session
     if facts is None:
-        facts = list(MatterFact.objects.filter(id__in=session.selected_fact_ids or []).order_by("id"))
+        facts = list(selected_matter_facts(session))
     if source_results is None:
         source_results = [source for source in (session.selected_source_results or []) if isinstance(source, dict)]
 
     sections_by_key = {section.get("key"): section for section in draft.sections or []}
     created = []
-    for component in draft.components.filter(removed_at__isnull=True).prefetch_related("versions"):
+    components = draft.components.filter(removed_at__isnull=True)
+    if component_id is not None:
+        components = components.filter(pk=component_id)
+    for component in components.prefetch_related("versions"):
         version = component.current_version
         if not version or version.source_bindings.exists():
             continue
         section = sections_by_key.get(component.stable_key)
         if section is None:
             continue
-        created.extend(bindings_for_section(version, section, facts=facts, source_results=source_results))
+        created.extend(bindings_for_section(
+            version, section, facts=facts, source_results=source_results, curated_facts=curated_facts
+        ))
     SourceBinding.objects.bulk_create(created)
     return created
 
@@ -180,3 +214,18 @@ def binding_to_dict(binding):
         "excerpt": binding.excerpt,
         "verified": binding.verified,
     }
+
+def bind_review_passages(version, run_id, passages):
+    """Keep the particular excerpts used for an applied edit in the document audit."""
+    for passage in passages:
+        role = passage["role"]
+        provenance = passage.get("provenance") or {}
+        locator = source_locator({**provenance, **passage})
+        if "selectedExcerpt" in provenance:
+            locator["selectedExcerpt"] = source_locator(provenance["selectedExcerpt"])
+        SourceBinding.objects.create(
+            component_version=version, source_key=(passage["sourceKey"] or passage["textChecksum"])[:255],
+            source_kind=passage["sourceKind"][:80], role=role, support_type=ROLE_SUPPORT_TYPES[role],
+            label=passage["title"][:500], citation=passage["citation"][:500], excerpt=passage["text"],
+            locator={**locator, "reviewId": run_id, "reviewPassage": passage["id"], "documentId": passage["documentId"]},
+        )

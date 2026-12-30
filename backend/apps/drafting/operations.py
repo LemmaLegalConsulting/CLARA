@@ -15,6 +15,10 @@ from django.utils import timezone
 
 from apps.drafting.components import ensure_components, record_sections
 from apps.drafting.models import DocumentComponent, DraftOperation
+from apps.drafting.paragraphs import model_edit_policy, revised_editor_state, section_paragraph
+from apps.drafting.revisions import locked_draft_with_session
+from apps.drafting.review_excerpts import ExcerptChanged, check_selected_materials
+from apps.drafting.source_bindings import bind_current_versions, bind_review_passages, selected_fact_digest
 
 
 class OperationError(ValueError):
@@ -180,33 +184,84 @@ APPLIERS = {
 }
 
 
-def apply(operation):
+class StaleProposal(OperationError):
+    """The reviewed draft or its selected material has changed."""
+
+
+def apply(operation, *, reviewer=None):
     """Apply a proposed operation and record the resulting component versions."""
-    if operation.status != "proposed":
+    if "paragraphReview" not in operation.payload and operation.status != "proposed":
         raise OperationError(f"This operation was already {operation.status}.")
     draft = operation.document
+    original_operation = operation
     with transaction.atomic():
+        editor_state = None
+        if "paragraphReview" in operation.payload:
+            draft = locked_draft_with_session(operation.document_id, draft.session_id)
+            session = draft.session
+            operation = DraftOperation.objects.select_for_update().get(pk=operation.pk)
+            guard = operation.payload["paragraphReview"]
+            if reviewer is None or reviewer.pk != operation.requested_by_id:
+                raise OperationError("This paragraph decision belongs to its reviewer.")
+            if operation.status == "applied":
+                return draft
+            if operation.status != "proposed":
+                raise StaleProposal(f"This proposal was already {operation.status}.")
+            if draft.revision != guard["revision"] or session.revision != guard["sessionRevision"] or selected_fact_digest(session, lock=True) != guard.get("factDigest"):
+                raise StaleProposal("The draft or its selected material changed. Review the current paragraph again.")
+            try:
+                if operation.origin == "ai":
+                    check_selected_materials(session)
+            except ExcerptChanged as exc:
+                raise StaleProposal(str(exc)) from exc
+            try:
+                section, original, _, _ = section_paragraph(draft, operation.target_component.stable_key, guard["index"])
+                if original != guard["original"] or (operation.origin == "ai" and not model_edit_policy(draft, section)[0]):
+                    raise StaleProposal("The paragraph or its template edit permissions changed. Review it again.")
+                editor_state = revised_editor_state(draft, operation.target_component.stable_key, guard["index"],
+                                                    guard["original"], guard["replacement"])
+            except StaleProposal:
+                raise
+            except ValueError as exc:
+                raise OperationError(str(exc)) from exc
         sections = APPLIERS[operation.operation_type](draft, _sections(draft), operation)
         origin = "rollback" if operation.operation_type == "revert_component" else operation.origin
-        record_sections(draft, sections, origin=origin, instruction=operation.rationale)
+        record_sections(draft, sections, origin=origin, instruction=operation.rationale, editor_state=editor_state)
+        if editor_state is not None:
+            bind_current_versions(draft, component_id=operation.target_component_id)
         component = operation.target_component
         if component is not None:
             component.refresh_from_db()
         current = component.current_version if component else None
+        if editor_state is not None and current:
+            from apps.ai.models import ParagraphReview
+            run = ParagraphReview.objects.get(pk=guard["runId"], operation=operation)
+            passages = [p for p in run.result["passages"] if operation.origin == "ai" and p["id"] in run.result["citations"]]
+            bind_review_passages(current, guard["runId"], passages)
         operation.status = "applied"
         operation.resolved_at = timezone.now()
         operation.result = {"componentVersionSequence": current.sequence if current else None}
+        if editor_state is not None:
+            operation.result["draftRevision"] = draft.revision
+            operation.result["reviewedBy"] = reviewer.pk
         operation.save(update_fields=["status", "resolved_at", "result"])
+    if original_operation is not operation:
+        original_operation.refresh_from_db()
     return draft
 
 
-def reject(operation, note=""):
-    if operation.status != "proposed":
+def reject(operation, note="", *, reviewer=None):
+    guarded = "paragraphReview" in operation.payload
+    if guarded and (reviewer is None or reviewer.pk != operation.requested_by_id):
+        raise OperationError("This paragraph decision belongs to its reviewer.")
+    updated = DraftOperation.objects.filter(pk=operation.pk, status="proposed").update(
+        status="rejected", decision_note=note, resolved_at=timezone.now()
+    )
+    operation.refresh_from_db()
+    if not updated and guarded and operation.status != "rejected":
+        raise StaleProposal(f"This proposal was already {operation.status}.")
+    if not updated and not guarded:
         raise OperationError(f"This operation was already {operation.status}.")
-    operation.status = "rejected"
-    operation.decision_note = note
-    operation.resolved_at = timezone.now()
-    operation.save(update_fields=["status", "decision_note", "resolved_at"])
     return operation
 
 
@@ -215,6 +270,10 @@ def propose_and_apply(draft, operation_type, **kwargs):
     operation = propose(draft, operation_type, **kwargs)
     apply(operation)
     return operation
+
+
+def visible_to(operation, user):
+    return "paragraphReview" not in operation.payload or operation.status == "applied" or operation.requested_by_id == user.pk
 
 
 def operation_to_dict(operation):

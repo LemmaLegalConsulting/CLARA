@@ -109,6 +109,14 @@ def check_session_revision(session, payload):
         raise StaleRevision(session)
 
 
+def locked_draft_with_session(draft_id, session_id):
+    """Match reviewed export's lock order when a decision depends on both rows."""
+    session = DraftingSession.objects.select_for_update(no_key=True).get(pk=session_id)
+    draft = DraftDocument.objects.select_for_update(no_key=True).get(pk=draft_id, session_id=session_id)
+    draft.session = session
+    return draft
+
+
 def locked_draft_at_revision(draft_id, payload):
     """The draft, locked for this transaction, if the save names its revision."""
     expected = parse_revision(payload.get("revision"))

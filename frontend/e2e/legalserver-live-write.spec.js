@@ -51,7 +51,7 @@ test("creates and updates an audit note, then files a generated document with it
 
   await page.getByRole("button", { name: "Chat", exact: true }).click();
   await page.getByRole("button", { name: "New chat", exact: true }).click();
-  const composer = page.getByPlaceholder("Ask about documents, case posture, parties, or drafting strategy");
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
   await composer.fill(`${marker}: summarize the documented lack of heat in one sentence.`);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.locator(".chat-message.assistant").last()).toBeVisible();

@@ -122,8 +122,12 @@ export const api = {
   // superseded lookup be cancelled.
   caseByRouteKey: (caseKey, { signal } = {}) => request(`/cases/by-route-key/?${new URLSearchParams({ key: caseKey })}`, { signal }),
   // Read-only. A thread id is that thread or a 404, never a stand-in.
+  caseChatSelection: (matterId, search, { signal } = {}) => request(`/cases/${encodeURIComponent(matterId)}/chat/${search}`, { signal }),
+  caseChatReviewProgress: (matterId, threadId, id, { signal } = {}) => request(
+    `/cases/${encodeURIComponent(matterId)}/chat/?` + new URLSearchParams({ threadId, reviewProgress: id }), { signal }
+  ),
   caseChatHistory: (matterId, threadId, { signal } = {}) => request(`/cases/${matterId}/chat/${threadId ? `?threadId=${threadId}` : ""}`, { signal }),
-  newCaseChat: (matterId) => request(`/cases/${matterId}/chat/`, { method: "POST", body: JSON.stringify({ action: "new_thread" }) }),
+  newCaseChat: (matterId, threadId) => request(`/cases/${matterId}/chat/`, { method: "POST", body: JSON.stringify({ action: "new_thread", threadId }) }),
   clearCaseChatHistory: (matterId, threadId = null) => request(`/cases/${matterId}/chat/${threadId ? `?threadId=${threadId}` : ""}`, { method: "DELETE" }),
   caseChat: (matterId, payload) => request(`/cases/${matterId}/chat/`, { method: "POST", body: JSON.stringify(payload) }),
   caseLegalServer: (matterId) => request(`/cases/${matterId}/legalserver/`),

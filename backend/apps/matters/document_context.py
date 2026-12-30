@@ -73,8 +73,8 @@ def _document_external_id(raw):
     return _clean(_first_value(raw, "id", "document_id", "uuid", "external_id", default=""))
 
 
-def _text_from_raw(raw):
-    for key in TEXT_KEYS:
+def _text_from_raw(raw, keys=TEXT_KEYS):
+    for key in keys:
         value = raw.get(key) if isinstance(raw, dict) else None
         if isinstance(value, str) and value.strip():
             return value.strip()
@@ -302,6 +302,7 @@ def get_case_documents_with_status(matter, *, client=None, include_remote=True, 
         documents.append(
             {
                 "id": note_id,
+                "remoteId": note.get("id") or "",
                 "kind": "case_note",
                 "title": title,
                 "filename": "",
@@ -309,6 +310,7 @@ def get_case_documents_with_status(matter, *, client=None, include_remote=True, 
                 "source": "LegalServer case note" if matter.source_system == "LegalServer" else "Case note",
                 "snippet": summarize_text(text, max_sentences=1),
                 "text": text,
+                "hasSourceText": not note.get("raw") or bool(_text_from_raw(note["raw"], ("text", "content", "body"))),
                 "size": len(text),
                 "hasText": True,
                 "needsDownload": False,
@@ -333,6 +335,7 @@ def get_case_documents_with_status(matter, *, client=None, include_remote=True, 
         documents.append(
             {
                 "id": _stable_id(matter.external_id, "document", external_id, title, url),
+                "remoteId": external_id,
                 "kind": "case_document",
                 "title": title,
                 "filename": _clean(_first_value(raw, "filename", "file_name", default=title)),
@@ -462,15 +465,25 @@ def get_case_document(matter, document_id):
     return None
 
 
-def get_document_text(document, *, client=None):
-    inline_text = _text_from_raw(document.get("raw") or {})
+def local_source_text(document):
+    """The locally stored body used for evidence. This accessor never downloads a file."""
+    if document.get("hasSourceText") is False:
+        return ""
+    return _text_from_raw(document.get("raw") or {}, ("text", "content", "body"))
+
+
+def get_document_text(document, *, client=None, allow_metadata_fallback=True):
+    if not allow_metadata_fallback and document.get("hasSourceText") is False:
+        return ""
+    keys = TEXT_KEYS if allow_metadata_fallback else ("text", "content", "body")
+    inline_text = _text_from_raw(document.get("raw") or {}, keys)
     if inline_text:
         return inline_text
     if document["kind"] == "case_note":
-        return (document.get("raw") or {}).get("text", "")
+        return (document.get("raw") or {}).get("text") or document.get("text") or ""
     url = _document_url(document.get("raw") or {})
     if not url:
-        return document.get("snippet") or ""
+        return (document.get("snippet") or "") if allow_metadata_fallback else ""
     try:
         legalserver = client or LegalServerClient()
         downloaded = legalserver.download_document(url)
@@ -481,7 +494,7 @@ def get_document_text(document, *, client=None):
         )
         return result["text"]
     except (LegalServerError, DocumentExtractionError):
-        return document.get("snippet") or ""
+        return (document.get("snippet") or "") if allow_metadata_fallback else ""
 
 
 def get_document_file(document, *, client=None):

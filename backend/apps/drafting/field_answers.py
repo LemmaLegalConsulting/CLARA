@@ -21,6 +21,7 @@ from __future__ import annotations
 from apps.ai.openai_client import OpenAIBackendError, OpenAICompatibleClient
 from apps.ai.prompt_catalog import PromptCatalogError, PromptRenderError, render_prompt
 from apps.templates_app.field_questions import KIND_UNUSABLE
+from apps.drafting.review_excerpts import facts_for_drafting
 
 
 # The record is the model's only evidence, so it is worth sending generously;
@@ -36,7 +37,7 @@ def _fact_lines(facts, curated_facts):
         text = " ".join((fact.text or "").split())[:MAX_FACT_CHARS]
         label = fact.source_label or "case record"
         lines.append(f"- {fact.title}: {text} [{label}]")
-    for fact in curated_facts or []:
+    for fact in curated_facts:
         text = " ".join(str(fact.get("text") or "").split())[:MAX_FACT_CHARS]
         if not text:
             continue
@@ -91,7 +92,7 @@ def resolve_field_requests(
             matter_summary=matter.summary or "not supplied",
             matter_details=", ".join(item for item in details if item) or "not supplied",
             goal=session.goal or session.instructions or "not supplied",
-            facts="\n".join(_fact_lines(facts, session.selected_curated_facts)) or "- None",
+            facts="\n".join(_fact_lines(facts, facts_for_drafting(session.selected_curated_facts, matter.pk))) or "- None",
             requests="\n".join(_request_lines(resolvable)),
         )
     except (PromptCatalogError, PromptRenderError):

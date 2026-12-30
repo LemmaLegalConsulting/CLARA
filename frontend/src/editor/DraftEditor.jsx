@@ -10,6 +10,8 @@ import { RichTextPlugin } from "@lexical/react/LexicalRichTextPlugin";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { useModalDismiss } from "../hooks/useModalDismiss.js";
 
+import { paragraphChoices } from "../state/paragraphReview.js";
+
 function cleanBody(body = "") {
   return body.replace(/<br\s*\/?>/gi, "\n");
 }
@@ -161,7 +163,7 @@ function newBlockKey() {
   return `custom-${Date.now()}`;
 }
 
-function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange, onOpenRefine, onPreviewCitation }) {
+function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange, onOpenRefine, onPreviewCitation, onAskClara }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [missingAnswers, setMissingAnswers] = useState({});
   const format = block.format || {};
@@ -181,6 +183,9 @@ function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange
     },
   }), [block.body, block.key, blockState]);
 
+  const [paragraphIndex, setParagraphIndex] = useState(0);
+  const paragraphs = paragraphChoices(block.body);
+  const selectedIndex = Math.min(paragraphIndex, paragraphs.length - 1);
   const reasons = supportingReasons(block);
   const className = [
     "draft-block",
@@ -194,6 +199,16 @@ function DraftBlock({ block, blockState, disabled, onBlockChange, onFormatChange
       <div className="draft-block-header">
         <h4>{block.label}</h4>
         <div className="block-header-actions">
+          {onAskClara && paragraphs.length > 0 && (
+            <>
+              {paragraphs.length > 1 && (
+                <select aria-label={`Paragraph to review in ${block.label}`} value={selectedIndex} onChange={(event) => setParagraphIndex(Number(event.target.value))}>
+                  {paragraphs.map((text, index) => <option value={index} key={index}>{index + 1}. {text.substring(0, 60)}</option>)}
+                </select>
+              )}
+              <button type="button" className="btn btn-light" disabled={disabled} onClick={() => onAskClara(block.key, selectedIndex)}>Ask CLARA</button>
+            </>
+          )}
           {block.origin === "ai" && (
             <small>AI drafting step · model or fallback text</small>
           )}
@@ -388,7 +403,7 @@ function CitationPreview({ citation, onClose }) {
   );
 }
 
-export function DraftEditor({ draft, busy, onChange, onPersist, onRegenerateBlock, onFillMissingField }) {
+export function DraftEditor({ draft, busy, onChange, onPersist, onRegenerateBlock, onFillMissingField, onAskClara }) {
   const sections = sectionsFromDraft(draft);
   const blockStates = draft?.editorState?.blocks || {};
   const [refineBlock, setRefineBlock] = useState(null);
@@ -502,6 +517,7 @@ export function DraftEditor({ draft, busy, onChange, onPersist, onRegenerateBloc
               disabled={busy}
               onBlockChange={handleBlockChange}
               onFormatChange={handleFormatChange}
+              onAskClara={onAskClara}
               onOpenRefine={setRefineBlock}
               onPreviewCitation={setCitationPreview}
             />

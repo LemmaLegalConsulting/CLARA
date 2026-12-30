@@ -47,3 +47,20 @@ class ChatMessage(models.Model):
 
     class Meta:
         ordering = ["id"]
+
+
+class ParagraphReview(models.Model):
+    """One bounded review of a saved paragraph, attached to its original thread."""
+
+    id = models.UUIDField(primary_key=True, editable=False)
+    message = models.OneToOneField(ChatMessage, on_delete=models.CASCADE)
+    draft = models.ForeignKey("drafting.DraftDocument", on_delete=models.CASCADE)
+    operation = models.ForeignKey("drafting.DraftOperation", null=True, on_delete=models.SET_NULL)
+    target = models.JSONField()
+    question = models.TextField()
+    scope = models.CharField(max_length=16)
+    wants_edit = models.BooleanField(default=False)
+    status = models.CharField(max_length=16, default="running")
+    progress = models.CharField(max_length=255, default="Reading the saved paragraph")
+    result = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
