@@ -7,7 +7,7 @@ export default defineConfig({
     preprocessorOptions: {
       scss: {
         quietDeps: true,
-        silenceDeprecations: ["import", "global-builtin", "color-functions", "if-function"],
+        silenceDeprecations: ["import", "global-builtin", "if-function"],
       },
     },
   },
