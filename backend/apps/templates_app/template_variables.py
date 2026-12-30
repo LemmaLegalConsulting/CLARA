@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 from docx import Document
-from docxtpl import DocxTemplate
+from docform import DocxTemplate
 from jinja2 import Environment, TemplateSyntaxError, nodes
 from jinja2.visitor import NodeVisitor
 from .template_syntax import normalize_docxtpl_blocks

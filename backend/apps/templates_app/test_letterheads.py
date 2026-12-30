@@ -9,7 +9,7 @@ from docx.opc.packuri import PackURI
 from docx.opc.part import Part
 from docx.oxml.ns import qn
 from lxml import etree
-from docxtpl import DocxTemplate
+from docform import DocxTemplate
 
 from apps.templates_app.jinja_filters import template_environment
 from apps.templates_app.letterheads import letterhead_context, prepare_letterhead
